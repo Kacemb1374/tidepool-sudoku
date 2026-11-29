@@ -1397,7 +1397,10 @@ function renderSaved() {
 
 /* ---------- game model ---------- */
 let G = null;          // current game object (also S.cur)
-let explainOpen = false;
+let explainOpen = false, autoColored = false, paintBackup = null;
+// Chain and Explain color cells for the moment; your own painted colors come back when you are done.
+function autoColorStart() { if (!autoColored) { paintBackup = G.colors ? G.colors.slice() : null; autoColored = true; } G.colors = new Array(81).fill(0); }
+function autoColorEnd() { if (autoColored && G) { G.colors = paintBackup; autoColored = false; paintBackup = null; saveSoon(); } }
 let colorMode = false, paint = 1, colorTool = 'paint', linkDigit = 0, chainElim = [], showWeak = true;
 let sel = -1, lock = 0, lockMark = false, notes = false, hintState = null, entry = false;
 function newGameObj(r, level, daily) {
@@ -1425,10 +1428,11 @@ function describeStyle() {
   setHintIdle('<b>' + esc(G.levelName) + '.</b> ' + esc(G.custom ? 'Your own puzzle.' : L.blurb));
 }
 function openGame(g) {
+  autoColorEnd();
   if (S.cur && S.cur !== g && !S.cur.done) { S.saved = [S.cur].concat(S.saved.filter(x => x.id !== S.cur.id)).slice(0, 20); }
   S.saved = S.saved.filter(x => x.id !== g.id);
   S.cur = g; G = g; entry = false;
-  sel = -1; lock = 0; notes = false; hintState = null; colorMode = false; explainOpen = false;
+  sel = -1; lock = 0; notes = false; hintState = null; autoColored = false; paintBackup = null; colorMode = false; explainOpen = false;
   colorTool = 'paint'; linkDigit = 0; chainElim = []; showWeak = true;   // every game starts clean, with no tool left on
   saveNow();
   $('#entrybar').hidden = true; $('#tools').hidden = false;
@@ -1662,14 +1666,14 @@ function renderTime() {
 padEl.addEventListener('click', e => {
   if (!colorMode) return;
   const tb = e.target.closest('[data-tool]'), ld = e.target.closest('[data-ld]');
-  if (tb) { colorTool = tb.dataset.tool; if (colorTool !== 'paint' && !linkDigit) linkDigit = lastDigit(); colorHelp(); render(); return; }
+  if (tb) { if (tb.dataset.tool === 'paint') autoColorEnd(); colorTool = tb.dataset.tool; if (colorTool !== 'paint' && !linkDigit) linkDigit = lastDigit(); colorHelp(); render(); return; }
   if (e.target.closest('#kExplain')) { explainLinks(linkDigit); return; }
   if (e.target.closest('#kWeak')) { showWeak = !showWeak; render(); return; }
   if (ld) { const d = +ld.dataset.ld; linkDigit = linkDigit === d ? 0 : d; colorHelp(); render(); return; }
   const k = e.target.closest('[data-k]');
   if (k) { paint = +k.dataset.k; render(); setHintIdle('Tap cells to color them. Tap a colored cell again to clear it.'); }
   else if (e.target.closest('#kClear')) { G.colors = null; saveSoon(); render(); }
-  else if (e.target.closest('#kDone')) { colorMode = false; linkDigit = 0; chainElim = []; explainOpen = false; setHintIdle(idleText()); render(); }   // Done clears the links
+  else if (e.target.closest('#kDone')) { autoColorEnd(); colorMode = false; linkDigit = 0; chainElim = []; explainOpen = false; setHintIdle(idleText()); render(); }   // Done clears the links
 });
 padEl.addEventListener('click', e => { if (colorMode) return; const b = e.target.closest('[data-d],[data-p]'); if (!b) return; if (b.dataset.p) tapDigit(+b.dataset.p, true); else tapDigit(+b.dataset.d, false); });
 
@@ -1713,11 +1717,12 @@ $('#tNotes').onclick = () => { notes = !notes; render(); };
 $('#tHint').onclick = () => startHint();
 $('#tUR').onclick = () => showUR();
 $('#tColor').onclick = () => {
+  if (colorMode) { autoColorEnd(); linkDigit = 0; chainElim = []; explainOpen = false; }
   colorMode = !colorMode; lock = 0; sel = -1; clearHint(false);
   if (colorMode) colorHelp(); else setHintIdle(idleText());
   render();
 };
-$('#gBack').onclick = () => { saveNow(); show('menu'); };
+$('#gBack').onclick = () => { autoColorEnd(); colorMode = false; linkDigit = 0; saveNow(); show('menu'); };
 $('#gMore').onclick = () => gameMenu();
 $('#tMenu').onclick = () => gameMenu();
 
@@ -1921,7 +1926,7 @@ function explainLinks(d) {
   clusters.sort((x, y) => y.n - x.n);
   const sees = (i, j) => i !== j && (ROWOF[i] === ROWOF[j] || COLOF[i] === COLOF[j] || E.BOXOF[i] === E.BOXOF[j]);
   const COLS = [['orange', 'blue', 1, 2], ['green', 'pink', 3, 4], ['purple', 'grey', 5, 6]];
-  G.colors = new Array(81).fill(0);
+  autoColorStart();
   const out = [];
   const lone = cellsD.filter(i => !adj[i]);
   out.push('<b>Where ' + d + ' can go.</b> ' + cellsD.length + (cellsD.length > 1 ? ' cells can still hold a ' : ' cell can still hold a ') + d + ' (the circled ones): ' + cellsD.map(cn).join(', ') + '.');
@@ -1984,7 +1989,7 @@ function chainColor(start) {
   const col = { [start]: 1 }, q = [start];
   while (q.length) { const x = q.shift(); for (const y of adj[x] || []) if (!(y in col)) { col[y] = 3 - col[x]; q.push(y); } }
   const A = [], B = []; for (const k in col) (col[k] === 1 ? A : B).push(+k);
-  G.colors = new Array(81).fill(0);
+  autoColorStart();
   A.forEach(i => (G.colors[i] = 1)); B.forEach(i => (G.colors[i] = 2));
   saveSoon();
   const sees = (i, j) => i !== j && (ROWOF[i] === ROWOF[j] || COLOF[i] === COLOF[j] || E.BOXOF[i] === E.BOXOF[j]);
