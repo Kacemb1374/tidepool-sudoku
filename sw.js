@@ -1,5 +1,5 @@
 // Tidepool Sudoku offline cache. VERSION changes with every build, so a new build replaces the old cache.
-const VERSION = 'tp-20261129-155132';
+const VERSION = 'tp-20261129-155400';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

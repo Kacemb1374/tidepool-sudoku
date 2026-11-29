@@ -904,7 +904,7 @@ padEl.addEventListener('click', e => {
   const k = e.target.closest('[data-k]');
   if (k) { paint = +k.dataset.k; render(); setHintIdle('Tap cells to color them. Tap a colored cell again to clear it.'); }
   else if (e.target.closest('#kClear')) { G.colors = null; saveSoon(); render(); }
-  else if (e.target.closest('#kDone')) { colorMode = false; setHintIdle(linkDigit && colorTool === 'links' ? 'Links for ' + linkDigit + ' stay on the board. Open Color › Links and tap ' + linkDigit + ' again to hide them.' : idleText()); render(); }
+  else if (e.target.closest('#kDone')) { colorMode = false; linkDigit = 0; chainElim = []; explainOpen = false; setHintIdle(idleText()); render(); }   // Done clears the links
 });
 padEl.addEventListener('click', e => { if (colorMode) return; const b = e.target.closest('[data-d],[data-p]'); if (!b) return; if (b.dataset.p) tapDigit(+b.dataset.p, true); else tapDigit(+b.dataset.d, false); });
 
