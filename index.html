@@ -190,6 +190,7 @@ body.bg-photo .bar,body.bg-photo .gbar{background:var(--panel);border-radius:0 0
 .hint .explain{font-size:14.5px}
 .hint .explain span[class^="g-"]{font-weight:700;padding:0 4px;border-radius:4px}
 .g-1{background:var(--k1)}.g-2{background:var(--k2)}.g-3{background:var(--k3)}.g-4{background:var(--k4)}.g-5{background:var(--k5)}.g-6{background:var(--k6)}
+.cell.patc{outline:3px solid var(--link-s);outline-offset:-3px}
 .cell.trapc{outline:3px solid var(--bad);outline-offset:-3px}
 .cp-legend .lg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px;color:var(--muted);background:none;border:0;padding:0;margin-right:10px;cursor:pointer}
 #linkLayer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
@@ -1397,7 +1398,7 @@ function renderSaved() {
 
 /* ---------- game model ---------- */
 let G = null;          // current game object (also S.cur)
-let explainOpen = false, autoColored = false, paintBackup = null;
+let explainOpen = false, autoColored = false, paintBackup = null, explainExtra = [];
 // Chain and Explain color cells for the moment; your own painted colors come back when you are done.
 function autoColorStart() { if (!autoColored) { paintBackup = G.colors ? G.colors.slice() : null; autoColored = true; } G.colors = new Array(81).fill(0); }
 function autoColorEnd() { if (autoColored && G) { G.colors = paintBackup; autoColored = false; paintBackup = null; saveSoon(); } }
@@ -1594,6 +1595,7 @@ function render() {
     if (entry && d && conf && conf.has(i)) cls += ' bad';
     if (G.colors && G.colors[i] && !entry) cls += ' k' + G.colors[i];
     if (colorMode && chainElim.includes(i)) cls += ' trapc';
+    else if (colorMode && explainOpen && explainExtra.includes(i)) cls += ' patc';
     if (flashSet && flashSet.has(i)) cls += ' ' + flashSet.get(i);
     if (c.className !== cls) c.className = cls;
     let html;
@@ -1902,6 +1904,7 @@ function drawLinks() {
 }
 // A plain-language walk through every link for one digit: where it can go, each strong link and why, weak links, chains or loops, the two groups, and what they rule out.
 function explainLinks(d) {
+  explainExtra = [];
   const c = playerCands(), cn = E.cellName, cellsD = [];
   for (let i = 0; i < 81; i++) if (!G.vals[i] && (c[i] & BIT(d))) cellsD.push(i);
   if (!cellsD.length) { setHintIdle('Every ' + d + ' is already placed.'); return; }
@@ -1964,8 +1967,21 @@ function explainLinks(d) {
     out.push(t);
   });
   if (lone.length) out.push('<b>Not linked.</b> ' + lone.map(cn).join(', ') + (lone.length > 1 ? ' have' : ' has') + ' no strong link for ' + d + ', so ' + (lone.length > 1 ? 'they are' : 'it is') + ' left uncolored.');
-  const el = [...elim.keys()];
-  out.push('<b>So:</b> ' + (el.length ? 'remove ' + d + ' from ' + el.map(cn).join(', ') + '.' + (place.length ? ' ' + place.map(cn).join(', ') + (place.length > 1 ? ' are ' : ' is ') + d + '.' : '') : 'nothing to remove for ' + d + ' from these links alone. Try another digit, or combine links in an X-Chain.'));
+  let el = [...elim.keys()];
+  if (el.length) out.push('<b>So:</b> remove ' + d + ' from ' + el.map(cn).join(', ') + '.' + (place.length ? ' ' + place.map(cn).join(', ') + (place.length > 1 ? ' are ' : ' is ') + d + '.' : ''));
+  else {
+    // The two-color groups alone give nothing, so look further with patterns that only use this digit:
+    // fish (X-Wing, Swordfish, Jellyfish, finned) and X-Chains, which can join chains through weak links.
+    const only = c.map(m => m & BIT(d));
+    let deeper = null;
+    for (const id of ['xWing', 'swordfish', 'jellyfish', 'finnedFish', 'xChain']) { deeper = E.findTech(id, G.vals, only); if (deeper) break; }
+    if (deeper) {
+      el = deeper.elim.map(([i]) => i);
+      out.push('<b>Looking further.</b> The color groups alone rule nothing out, but combining these links into a longer pattern does. I found ' + (/^[AEIOUX]/.test(deeper.name) ? 'an ' : 'a ') + '<b>' + esc(deeper.name) + '</b> for ' + d + ' (its cells are outlined in green):<br>' + esc(deeper.more));
+      out.push('<b>So:</b> ' + esc(deeper.ans));
+      explainExtra = (deeper.cells || []).concat(deeper.witness || []);
+    } else out.push('<b>So:</b> nothing can be removed for ' + d + ' right now. I also tried longer chains (X-Chains) and fish (X-Wing, Swordfish, Jellyfish, finned) for ' + d + ', and none of them applies yet. That is normal: not every digit has a move at every moment. Try another digit, or tap Hint to find the next step.');
+  }
   chainElim = el; explainOpen = true;
   saveSoon();
   const h = $('#hint');
@@ -1976,7 +1992,7 @@ function explainLinks(d) {
     for (const i of el) { if (!G.marks[i]) G.marks[i] = comp[i]; G.marks[i] &= ~BIT(d); }
     explainOpen = false; render(); saveSoon(); colorHelp();
   };
-  $('#xDone').onclick = () => { explainOpen = false; colorHelp(); render(); };
+  $('#xDone').onclick = () => { explainOpen = false; explainExtra = []; colorHelp(); render(); };
   render();
 }
 function chainColor(start) {
