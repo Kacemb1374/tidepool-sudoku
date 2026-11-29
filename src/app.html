@@ -664,6 +664,7 @@ function openGame(g) {
   S.saved = S.saved.filter(x => x.id !== g.id);
   S.cur = g; G = g; entry = false;
   sel = -1; lock = 0; notes = false; hintState = null; colorMode = false; explainOpen = false;
+  colorTool = 'paint'; linkDigit = 0; chainElim = []; showWeak = true;   // every game starts clean, with no tool left on
   saveNow();
   $('#entrybar').hidden = true; $('#tools').hidden = false;
   show('game');
