@@ -348,7 +348,7 @@ table.stats tr:last-child td{border-bottom:0}
 <section class="screen" id="levels" hidden>
   <div class="bar"><button class="link" data-go="menu">‹ Menu</button><h2>New game</h2><span style="min-width:64px"></span></div>
   <div class="scroll"><div class="card" id="levelList"></div>
-  <p class="note">Each puzzle has exactly one solution. Levels are set by the hardest technique the puzzle needs, so a Hard puzzle can always be finished with the techniques taught in Learn.</p></div>
+  <p class="note">Each puzzle has exactly one solution. Levels are set by the hardest technique the puzzle needs and by how many times you need it, so Hard and up make you use their technique again and again, and a Hard puzzle can always be finished with the techniques taught in Learn.</p></div>
 </section>
 
 <!-- DAILY -->
@@ -447,6 +447,8 @@ const S = {
 };
 // Earlier versions saved the old defaults (one keypad row, automatic pencil marks) on first use. Move everyone to the new defaults once.
 if (!(S.settings.v >= 3)) { S.settings.pad = 'dual'; S.settings.pencil = 'erase'; S.settings.v = 3; store.set('settings', S.settings); }
+// Difficulty was recalibrated (levels now need their technique several times). Drop puzzles made by the old generator.
+if (store.get('poolv', 1) < 2) { S.pool = {}; store.set('pool', S.pool); store.set('poolv', 2); }
 let saveTimer = null;
 function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
 function saveNow() { clearTimeout(saveTimer); store.set('cur', S.cur); store.set('saved', S.saved); store.set('stats', S.stats); store.set('daily', S.daily); }

@@ -708,11 +708,13 @@ function ENGINE() {
   function grade(p) {
     const v = p.slice(), c = cands(v);
     let tier = 0, steps = 0;
+    const hist = new Array(10).fill(0);
     for (;;) {
-      if (v.every(x => x)) return { tier: Math.max(tier, 1), solved: true, steps };
+      if (v.every(x => x)) return { tier: Math.max(tier, 1), solved: true, steps, hist };
       const s = findStep(v, c);
-      if (!s) return { tier: 9, solved: false, steps };
+      if (!s) return { tier: 9, solved: false, steps, hist };
       if (s.tier > tier) tier = s.tier;
+      hist[s.tier]++;
       applyStep(s, v, c); steps++;
     }
   }
@@ -721,11 +723,11 @@ function ENGINE() {
     { name: 'Starter', min: 1, max: 1, stop: [40, 44], budget: 3000, blurb: 'Plenty of clues. Find the one spot in a block where a digit fits.' },
     { name: 'Easy', min: 2, max: 2, stop: [32, 36], budget: 3000, blurb: 'Look along rows and columns as well as blocks.' },
     { name: 'Simple', min: 3, max: 3, stop: null, budget: 4000, blurb: 'Some cells can only take one digit. Spot them.' },
-    { name: 'Moderate', min: 4, max: 4, stop: null, budget: 6000, blurb: 'Pencil marks help. Uses pointing and box/line reduction.' },
-    { name: 'Tricky', min: 5, max: 5, stop: null, budget: 8000, blurb: 'Needs naked and hidden pairs.' },
-    { name: 'Hard', min: 6, max: 6, stop: null, budget: 10000, blurb: 'Needs triples, unique rectangles and BUG+1.' },
-    { name: 'Expert', min: 7, max: 7, stop: null, budget: 15000, blurb: 'X-Wings, XY-Wings, W-Wings, remote pairs and finned X-Wings.' },
-    { name: 'Fiendish', min: 8, max: 8, stop: null, budget: 20000, blurb: 'Swordfish, Jellyfish, coloring, X-Chains and XY-Chains.' },
+    { name: 'Moderate', min: 4, max: 4, stop: null, need: [[4, 3]], budget: 6000, blurb: 'Pencil marks help. Several pointing and box/line moves.' },
+    { name: 'Tricky', min: 5, max: 5, stop: null, need: [[5, 3]], budget: 8000, blurb: 'Several naked and hidden pairs to find.' },
+    { name: 'Hard', min: 6, max: 7, stop: null, need: [[6, 4], [5, 6]], cap: [[7, 2]], budget: 12000, blurb: 'Repeated triples, unique rectangles and BUG+1, sometimes an X-Wing or XY-Wing.' },
+    { name: 'Expert', min: 7, max: 7, stop: null, need: [[7, 4], [5, 8]], budget: 15000, blurb: 'Several X-Wings, XY-Wings, W-Wings, remote pairs and finned X-Wings.' },
+    { name: 'Fiendish', min: 8, max: 8, stop: null, need: [[8, 4], [5, 10]], budget: 20000, blurb: 'Several Swordfish, coloring, X-Chain and XY-Chain moves.' },
     { name: 'Diabolical', min: 9, max: 9, stop: null, budget: 20000, blurb: 'Beyond the techniques in the hint book. Expect to experiment.' }
   ];
 
@@ -754,9 +756,16 @@ function ENGINE() {
       const stopAt = L.stop ? L.stop[0] + Math.floor(rng() * (L.stop[1] - L.stop[0] + 1)) : 0;
       const p = dig(sol, rng, L.max, stopAt);
       const g = grade(p);
-      const cand = { p, sol, tier: g.tier };
-      if (g.tier >= L.min && g.tier <= L.max) { best = cand; break; }
-      if (g.tier <= L.max && (!best || g.tier > best.tier)) best = cand;
+      // A level needs its technique more than once: count steps at or above each tier.
+      const need = L.need || [];
+      const at = t => g.hist.slice(t).reduce((a, b) => a + b, 0);
+      const met = need.reduce((a, [t, n]) => a + Math.min(at(t), n), 0);
+      const full = need.reduce((a, [, n]) => a + n, 0);
+      const cand = { p, sol, tier: g.tier, score: (g.tier >= L.min ? 100 : g.tier * 10) + met };
+      const capped = (L.cap || []).every(([t, n]) => at(t) <= n);
+      if (g.tier >= L.min && g.tier <= L.max && met >= full && capped) { best = cand; break; }
+      if (g.tier <= L.max && capped && (!best || cand.score > best.score)) best = cand;
+      if (!best && g.tier <= L.max) best = cand;
       if (Date.now() - t0 > L.budget && best) break;
     }
     return { puzzle: best.p.join(''), solution: best.sol.join(''), tier: best.tier, level, givens: best.p.filter(Boolean).length };
