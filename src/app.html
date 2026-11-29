@@ -992,14 +992,14 @@ function hintCands() {
 }
 // Like the old app: before a technique hint, make sure the pencil marks are complete and correct.
 // Wrong = a digit already placed in the same row, column or block. Missing = the cell's answer isn't marked, or the cell has no marks at all.
-function marksCheck() {
+function marksCheck(always) {
   const st = S.settings;
   if (st.nomarks || st.checkmarks === false) return null;
   const anyMarks = G.marks.some((m, i) => !G.vals[i] && m);
   const comp = E.cands(G.vals);
   if (!anyMarks) {
-    // no marks yet: only ask for them when the next step needs candidates
-    const nxt = E.findStep(G.vals, comp);
+    // no marks yet: only ask for them when the next step needs candidates (Show UR and Find always need them)
+    const nxt = always ? { tier: 9 } : E.findStep(G.vals, comp);
     if (!nxt || nxt.tier < 3) return null;
     const empty = []; for (let i = 0; i < 81; i++) if (!G.vals[i]) empty.push(i);
     return { id: null, name: 'Pencil marks first', kind: 'marks', flag: [], fix: empty.map(i => [i, comp[i]]),
@@ -1032,7 +1032,7 @@ function fixMarks(s) {
   for (const [i, m] of s.fix) G.marks[i] = m;
   hintState = null; render(); saveSoon();
   const again = marksCheck();
-  setHintIdle(again ? idleText() : 'Pencil marks are complete and correct. Tap Hint again for the next step.');
+  setHintIdle(again ? idleText() : 'Pencil marks are complete and correct. Tap Hint (or Show UR) again.');
 }
 function computeHint() {
   for (let i = 0; i < 81; i++) if (G.vals[i] && !G.givens[i] && G.vals[i] !== G.sol[i])
@@ -1314,9 +1314,17 @@ function urPages(s) {
     { title: UR_STAGES[3], view: s, text: '<b>So:</b> ' + esc(s.ans) }
   ];
 }
+// Show UR and Find work from the player's pencil marks, so check them first, just like a hint does.
+function gateMarks() {
+  const mc = marksCheck(true);
+  if (!mc) return false;
+  hintState = { step: mc, stage: 1, cands: hintCands() }; lock = 0; showHint();
+  return true;
+}
 function showUR() {
   if (!G || G.done || entry) return;
   if (hintState && hintState.ur) { clearHint(); return; }
+  if (gateMarks()) return;
   let list = dedupeSteps(E.urSteps(G.vals, hintCands(), true)).sort((x, y) => x.type - y.type);
   // Only show rectangles the player has pencilled in: every corner (and every other empty cell the pattern uses) must have marks.
   const all = list.length;
@@ -1436,6 +1444,7 @@ function findMenu() {
 function findTechnique(id) {
   const name = FINDERS.find(f => f[0] === id)[1];
   if (id === 'ur') { hintState = null; showUR(); return; }
+  if (gateMarks()) return;
   const c = hintCands();
   let list;
   if (id === 'finned') list = E.finnedAll(G.vals, c);
