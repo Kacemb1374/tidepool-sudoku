@@ -1317,7 +1317,11 @@ function urPages(s) {
 function showUR() {
   if (!G || G.done || entry) return;
   if (hintState && hintState.ur) { clearHint(); return; }
-  const list = dedupeSteps(E.urSteps(G.vals, hintCands(), true)).sort((x, y) => x.type - y.type);
+  let list = dedupeSteps(E.urSteps(G.vals, hintCands(), true)).sort((x, y) => x.type - y.type);
+  // Only show rectangles the player has pencilled in: every corner (and every other empty cell the pattern uses) must have marks.
+  const all = list.length;
+  if (!S.settings.nomarks) list = list.filter(s => ((s.rect && s.rect.cs) || []).concat(s.cells || []).every(i => G.vals[i] || G.marks[i]));
+  if (!list.length && all) { hintState = null; setHintIdle('<b>No Unique Rectangle in your pencil marks yet.</b> ' + (all > 1 ? 'There are ' + all + ' rectangles' : 'There is one rectangle') + ' in cells you haven\'t pencilled in. Pencil in those cells and press Show UR again.'); render(); return; }
   if (!list.length) { hintState = null; setHintIdle('<b>No Unique Rectangle right now.</b> None of the rectangles on the board gives a removal yet. Try again after a few more moves.'); render(); return; }
   startWalk(list, urPages, (n, k) => (n > 1 ? 'There are ' + n + ' Unique Rectangles you can use. This is number ' + (k + 1) + ': ' : 'There is one Unique Rectangle you can use: '));
 }
