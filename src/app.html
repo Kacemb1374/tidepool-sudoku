@@ -112,8 +112,8 @@ button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--accent);ou
 .gtitle b{display:block;font-family:var(--font-display);font-weight:600;font-size:18px}
 .gtitle span{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
 .board-area{flex:1;min-height:0;display:grid;place-items:center;container-type:size}
-.board{width:min(100cqw,100cqh);aspect-ratio:1;max-width:100%;display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);background:var(--surface);border:3px solid var(--line-strong);border-radius:6px;box-sizing:border-box;container-type:inline-size;overflow:hidden;user-select:none;-webkit-user-select:none}
-.cell{position:relative;display:grid;place-items:center;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-family:var(--font-digit);font-weight:700;font-size:8cqw;line-height:1;color:var(--user);cursor:pointer;transition:background-color .25s}
+.board{--bw:360px;width:min(100cqw,100cqh);aspect-ratio:1;max-width:100%;display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);background:var(--surface);border:3px solid var(--line-strong);border-radius:6px;box-sizing:border-box;container-type:inline-size;overflow:hidden;user-select:none;-webkit-user-select:none}
+.cell{position:relative;display:grid;place-items:center;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-family:var(--font-digit);font-weight:700;font-size:calc(var(--bw) * .08);line-height:1;color:var(--user);cursor:pointer;transition:background-color .25s}
 .cell.c8{border-right:0}.cell.r8{border-bottom:0}
 .cell.c2,.cell.c5{border-right:2.5px solid var(--line-strong)}
 .cell.r2,.cell.r5{border-bottom:2.5px solid var(--line-strong)}
@@ -128,7 +128,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--accent);ou
 .hint p.tap{cursor:pointer}
 .tool.warn{background:var(--elim);border-color:var(--bad);color:var(--bad)}
 body.light-digits .cell,body.light-digits .key-d{font-weight:400}
-body.big-marks .marks{font-size:3.7cqw;inset:3%}
+body.big-marks .marks{font-size:calc(var(--bw) * .037);inset:3%}
 body.bg-plain .art,body.bg-photo .art{display:none}
 body.bg-photo{background:var(--bg) var(--photo) center/cover no-repeat fixed}
 body.bg-photo .brand h1{display:inline-block;background:var(--panel);padding:12px 16px 10px;border-radius:14px}
@@ -140,8 +140,8 @@ body.bg-photo .bar,body.bg-photo .gbar{background:var(--panel);border-radius:0 0
 .cell.flash-h{animation:flashh .9s ease-out}
 @keyframes flash{0%,40%{background:var(--flash)}100%{}}
 @keyframes flashh{0%,40%{background:var(--hl)}100%{}}
-.cell.kanji{font-size:6.4cqw;font-weight:400}
-.marks{position:absolute;inset:6%;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);font-size:2.9cqw;font-weight:700;color:var(--muted);place-items:center}
+.cell.kanji{font-size:calc(var(--bw) * .064);font-weight:400}
+.marks{position:absolute;inset:6%;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);font-size:calc(var(--bw) * .029);font-weight:700;color:var(--muted);place-items:center}
 .marks.ghost{opacity:.6;font-style:italic}
 .marks i{font-style:normal;line-height:1;border-radius:3px;padding:0 1px}
 .marks i.mhl{color:var(--ink);background:var(--markhl)}
@@ -793,6 +793,29 @@ for (let i = 0; i < 81; i++) {
   boardEl.appendChild(c); cells.push(c);
 }
 boardEl.addEventListener('click', e => { const c = e.target.closest('.cell'); if (c) tapCell(+c.dataset.i); });
+
+/* Board sizing in script, so it works on Safari before 16 (no container query units there). */
+let fitQueued = false;
+function fitBoards() {
+  fitQueued = false;
+  const area = boardEl.parentNode;
+  if (area && area.offsetParent) {
+    boardEl.style.width = boardEl.style.height = '0px';
+    const sz = Math.max(120, Math.floor(Math.min(area.clientWidth, area.clientHeight)));
+    boardEl.style.width = boardEl.style.height = sz + 'px';
+  }
+  document.querySelectorAll('.board').forEach(b => {
+    if (!b.offsetParent) return;
+    if (b !== boardEl) b.style.height = b.offsetWidth + 'px';
+    b.style.setProperty('--bw', b.clientWidth + 'px');
+  });
+}
+function queueFit() { if (!fitQueued) { fitQueued = true; requestAnimationFrame(fitBoards); } }
+window.addEventListener('resize', queueFit);
+window.addEventListener('orientationchange', () => { queueFit(); setTimeout(queueFit, 300); });
+new MutationObserver(queueFit).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+if (window.ResizeObserver) new ResizeObserver(queueFit).observe(boardEl.parentNode);
+queueFit();
 
 function render() {
   if (!G) return;
