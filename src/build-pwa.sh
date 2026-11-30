@@ -14,6 +14,7 @@ s = s.replace("  $('#mScan').onclick = startScan;\n", "")
 s = s.replace('<button id="eScan">Scan photo</button>', '')
 s = s.replace("$('#eScan').onclick = startScan;", "")
 s = s.replace(' Or tap Scan photo to read it from a picture.', '')
+s = s.replace('<button class="pill" data-go="settings">Settings</button>\n    </div>', '<button class="pill" data-go="settings">Settings</button>\n    </div>\n    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version ' + v[3:] + '</div>', 1)
 tail = ('<script>if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>'
         '</body></html>')
 # split: title/meta/link/style go in head; everything else in body
