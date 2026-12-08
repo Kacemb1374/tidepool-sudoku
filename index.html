@@ -198,6 +198,19 @@ body.bg-photo .bar,body.bg-photo .gbar{background:var(--panel);border-radius:0 0
 #linkLayer line.ls{stroke:var(--link-s);stroke-width:.075}
 #linkLayer line.lw{stroke:var(--link-w);stroke-width:.04;stroke-dasharray:.12 .09;opacity:.8}
 #linkLayer circle{fill:none;stroke:var(--link-s);stroke-width:.04}
+#walkLayer{position:absolute;inset:0;pointer-events:none}
+.board.mini{position:relative}
+.walkLines{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.walkLines line{stroke-linecap:round}
+.walkLines line.ls{stroke:var(--link-s);stroke-width:.075}
+.walkLines line.lw{stroke:var(--link-w);stroke-width:.045;stroke-dasharray:.12 .09}
+.walkLines line.la{stroke:#e07a12;stroke-width:.06}
+.walkLines line.lb{stroke:#2f72d6;stroke-width:.06}
+.walkLines .lah{fill:#e07a12}.walkLines .lbh{fill:#2f72d6}
+.walkLines circle{fill:none;stroke-width:.04;stroke:var(--link-s)}
+.walkLines circle.cla{stroke:#e07a12}.walkLines circle.clb{stroke:#2f72d6}.walkLines circle.clw{stroke:var(--link-w)}
+.cell.ta{background:rgba(240,138,36,.32)}
+.cell.tb{background:rgba(47,127,224,.28)}
 :root,body[data-skin]{--link-s:#17924a;--link-w:#1f5fd6}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--link-s:#45d47a;--link-w:#6ea8ff}}
 :root[data-theme="dark"],body[data-skin="night"],body[data-skin="contrast"]{--link-s:#45d47a;--link-w:#6ea8ff}
@@ -334,7 +347,7 @@ table.stats tr:last-child td{border-bottom:0}
       <button class="pill" data-go="stats">Statistics</button>
       <button class="pill" data-go="settings">Settings</button>
     </div>
-    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version 20261207-211243</div>
+    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version 20261208-162129</div>
   </div>
 </section>
 
@@ -1081,6 +1094,222 @@ function ENGINE() {
     return null;
   }
 
+  // ---------- WXYZ-Wing: four cells with four digits, only one of which isn't confined to cells that see each other ----------
+  function wxyzWing(v, c) {
+    let best = null;
+    for (let p = 0; p < 81; p++) {
+      if (v[p] || POP[c[p]] < 2) continue;
+      const pool = PEERS[p].filter(j => j > -1 && !v[j] && POP[c[j]] >= 2 && POP[c[j] | c[p]] <= 4);
+      for (let a = 0; a < pool.length; a++) for (let b = a + 1; b < pool.length; b++) for (let e = b + 1; e < pool.length; e++) {
+        const set = [p, pool[a], pool[b], pool[e]];
+        const m = c[p] | c[pool[a]] | c[pool[b]] | c[pool[e]];
+        if (POP[m] !== 4) continue;
+        const loose = DIGS[m].filter(d => { const cs = set.filter(i => c[i] & BIT(d)); return !cs.every(i => cs.every(j => i === j || SEES[i][j])); });
+        if (loose.length !== 1) continue;
+        const z = loose[0], zc = set.filter(i => c[i] & BIT(z)), elim = [];
+        for (let i = 0; i < 81; i++) if (!v[i] && (c[i] & BIT(z)) && !set.includes(i) && zc.every(j => SEES[i][j])) elim.push([i, z]);
+        if (!elim.length) continue;
+        const k = set.slice().sort((x, y) => x - y).join(',');
+        if (!best || elim.length > best.elim.length) best = { set, m, z, zc, elim, k };
+      }
+      if (best) break;
+    }
+    if (!best) return null;
+    const { set, m, z, zc, elim } = best, others = DIGS[m].filter(d => d !== z);
+    return { id: 'wxyzWing', name: 'WXYZ-Wing', tier: 8, elim, unit: null, cells: set, digits: DIGS[m],
+      wxyz: { set, z, zc, others, digCells: others.map(d => [d, set.filter(i => c[i] & BIT(d))]) },
+      q: 'Look for four cells, all near one another, that hold only four different digits between them.',
+      more: listAnd(set.map(i => cellName(i) + ' (' + DIGS[c[i]].join('/') + ')')) + ' hold only ' + listAnd(DIGS[m].map(String)) + '. For ' + listAnd(others.map(String)) + ', every cell holding that digit sees the others, so each of those digits can fill at most one of the four cells. Three digits can\'t fill four cells, so one of the cells must be ' + z + '. A cell that sees every ' + z + ' in the group (' + listAnd(zc.map(cellName)) + ') can\'t be ' + z + '.',
+      ans: cap(elimText(elim)) + '.' };
+  }
+  // ---------- X-Cycles: a closed loop for one digit, strong and weak links alternating ----------
+  function linkUnit(a, b, strongOnly, v, c, d) {
+    for (const u of UNIT_OF[a]) if (UNIT_OF[b].includes(u)) {
+      if (!strongOnly) return u;
+      if (UNITS[u].filter(i => !v[i] && (c[i] & BIT(d))).length === 2) return u;
+    }
+    return null;
+  }
+  function xCycle(v, c) {
+    for (let maxLen = 4; maxLen <= 8; maxLen++) for (let d = 1; d <= 9; d++) {
+      const adj = strongLinks(v, c, d), cand = [];
+      for (let i = 0; i < 81; i++) if (!v[i] && (c[i] & BIT(d))) cand.push(i);
+      const starts = Object.keys(adj).map(Number);
+      let found = null;
+      const dfs = (path, types, nextS) => {
+        if (found) return;
+        const cur = path[path.length - 1], s = path[0];
+        const next = nextS ? [...adj[cur]] : cand.filter(j => SEES[cur][j] && (adj[j] || j === s));
+        for (const j of next) {
+          if (found) return;
+          if (j === s) {
+            const n = path.length;
+            if (n !== maxLen) continue;
+            const links = types.concat([nextS ? 'S' : 'W']), loop = path.slice();
+            if (!nextS && n >= 4) {
+              // continuous loop: every weak link becomes strong, so cells seeing both ends of any link lose d
+              const elim = [], pairs = loop.map((a, k) => [a, loop[(k + 1) % n]]);
+              for (const i of cand) if (!loop.includes(i) && pairs.some(([a, b]) => SEES[i][a] && SEES[i][b])) elim.push([i, d]);
+              if (elim.length) found = { kind: 'loop', loop, links, elim };
+            } else if (nextS && n >= 3 && n % 2 === 1) {
+              found = { kind: 'place', loop, links };
+            }
+            continue;
+          }
+          if (path.includes(j) || path.length >= maxLen) continue;
+          path.push(j); types.push(nextS ? 'S' : 'W');
+          dfs(path, types, !nextS);
+          path.pop(); types.pop();
+        }
+      };
+      for (const s of starts) { dfs([s], [], true); if (found) break; }
+      if (!found) continue;
+      const { loop, links } = found, n = loop.length;
+      const lk = loop.map((a, k) => { const b = loop[(k + 1) % n], S = links[k] === 'S'; return { a, b, strong: S, unit: linkUnit(a, b, S, v, c, d) }; });
+      const say = l => cellName(l.a) + (l.strong ? ' = ' : ' - ') + cellName(l.b) + (l.strong ? ' (the only two places for ' + d + ' in ' + unitName(l.unit) + ')' : ' (both in ' + unitName(l.unit) + ')');
+      const route = loop.concat([loop[0]]).map(cellName).join(' → ');
+      const base = { id: 'xCycle', tier: 8, unit: null, cells: loop, digits: [d], cycle: { d, loop, links: lk, kind: found.kind },
+        q: 'Follow the links for ' + d + ' (strong: only two places in a house; weak: two cells that see each other) and look for a loop that comes back to where it started.' };
+      if (found.kind === 'loop') {
+        return Object.assign(base, { name: 'X-Cycle (continuous loop)', elim: found.elim,
+          more: 'Loop for ' + d + ': ' + route + '. Links: ' + lk.map(say).join('; ') + '. Strong and weak links alternate all the way round, so the loop\'s cells are ' + d + ' and not-' + d + ' in turn: either every other cell is ' + d + ', or the rest are. Either way each link has exactly one ' + d + ' at its ends. So a cell outside the loop that sees both ends of any link can\'t be ' + d + '.',
+          ans: cap(elimText(found.elim)) + '.' });
+      }
+      const s = loop[0];
+      return Object.assign(base, { name: 'X-Cycle (two strong links meet)', place: [s, d], elim: null, cells: loop.slice(1), witness: [s],
+        more: 'Loop for ' + d + ': ' + route + '. Links: ' + lk.map(say).join('; ') + '. The loop has an odd number of links, and the two links that meet at ' + cellName(s) + ' are both strong. Suppose ' + cellName(s) + ' were not ' + d + '. Going round, the cells would have to be ' + d + ', not ' + d + ', ' + d + ', … and the last strong link would force ' + cellName(s) + ' to be ' + d + ' after all. That\'s impossible, so ' + cellName(s) + ' is ' + d + '.',
+        ans: 'Place ' + d + ' in ' + cellName(s) + '.' });
+    }
+    return null;
+  }
+  // ---------- ALS-XZ: two almost locked sets joined by a restricted common digit ----------
+  function alsList(v, c) {
+    const out = [], seen = new Set();
+    for (let u = 0; u < 27; u++) {
+      const em = UNITS[u].filter(i => !v[i]);
+      for (let n = 1; n <= Math.min(4, em.length - 1); n++) for (const cs of combos(em, n)) {
+        let m = 0; for (const i of cs) m |= c[i];
+        if (POP[m] !== n + 1) continue;
+        const k = cs.join(','); if (seen.has(k)) continue; seen.add(k);
+        out.push({ cells: cs, mask: m, unit: u });
+      }
+    }
+    return out;
+  }
+  function alsXz(v, c) {
+    const L = alsList(v, c);
+    let best = null;
+    for (let a = 0; a < L.length; a++) for (let b = a + 1; b < L.length; b++) {
+      const A = L[a], B = L[b];
+      if (A.cells.some(i => B.cells.includes(i))) continue;
+      const common = A.mask & B.mask;
+      if (POP[common] < 2) continue;
+      for (const x of DIGS[common]) {
+        const xa = A.cells.filter(i => c[i] & BIT(x)), xb = B.cells.filter(i => c[i] & BIT(x));
+        if (!xa.every(i => xb.every(j => SEES[i][j]))) continue;
+        for (const z of DIGS[common & ~BIT(x)]) {
+          const zc = A.cells.concat(B.cells).filter(i => c[i] & BIT(z)), elim = [];
+          for (let i = 0; i < 81; i++) if (!v[i] && (c[i] & BIT(z)) && !A.cells.includes(i) && !B.cells.includes(i) && zc.every(j => SEES[i][j])) elim.push([i, z]);
+          if (!elim.length) continue;
+          const size = A.cells.length + B.cells.length;
+          if (!best || size < best.size) best = { A, B, x, z, xa, xb, zc, elim, size };
+        }
+      }
+    }
+    if (!best) return null;
+    const { A, B, x, z, xa, xb, zc, elim } = best;
+    const desc = S => listAnd(S.cells.map(cellName)) + ' in ' + unitName(S.unit) + ' (' + S.cells.length + (S.cells.length > 1 ? ' cells' : ' cell') + ', ' + (S.cells.length + 1) + ' digits: ' + DIGS[S.mask].join(', ') + ')';
+    return { id: 'alsXz', name: 'ALS-XZ', tier: 8, elim, unit: null, cells: A.cells, witness: B.cells, digits: [x, z],
+      als: { A, B, x, z, xa, xb, zc },
+      q: 'Look for two groups of cells where each group has one more digit than cells, and that share two digits.',
+      more: 'Group A is ' + desc(A) + '. Group B is ' + desc(B) + '. Each is an "almost locked set": take one digit away and the rest are locked in. Both groups can hold ' + x + ', and every ' + x + ' in A sees every ' + x + ' in B, so ' + x + ' can be in at most one of the groups. The group without ' + x + ' becomes locked, so it must use all its other digits, including ' + z + '. So ' + z + ' is in A or in B. A cell that sees every ' + z + ' in both groups (' + listAnd(zc.map(cellName)) + ') can\'t be ' + z + '.',
+      ans: cap(elimText(elim)) + '.' };
+  }
+  // ---------- Forcing chains: try both digits of a two-digit cell and follow the singles ----------
+  function propagate(v0, c0, i0, d0, limit) {
+    const v = v0.slice(), c = c0.slice(), elimBy = {}, pl = [];
+    const place = (i, d, why, deps) => {
+      const k = pl.length; pl.push({ i, d, why, deps });
+      v[i] = d;
+      for (const dd of DIGS[c[i]]) if (dd !== d && elimBy[i * 10 + dd] == null) elimBy[i * 10 + dd] = k;
+      c[i] = 0;
+      for (const j of PEERS[i]) if (c[j] & BIT(d)) { c[j] &= ~BIT(d); elimBy[j * 10 + d] = k; }
+    };
+    place(i0, d0, { t: 'start' }, []);
+    while (pl.length <= limit) {
+      for (let i = 0; i < 81; i++) if (!v[i] && !c[i]) return { pl, contra: { t: 'cell', i, deps: DIGS[c0[i]].map(dd => elimBy[i * 10 + dd]).filter(k => k != null) } };
+      for (let u = 0; u < 27; u++) for (let d = 1; d <= 9; d++) {
+        if (UNITS[u].some(i => v[i] === d)) continue;
+        if (UNITS[u].some(i => c[i] & BIT(d))) continue;
+        return { pl, contra: { t: 'unit', u, d, deps: UNITS[u].filter(i => c0[i] & BIT(d)).map(i => elimBy[i * 10 + d]).filter(k => k != null) } };
+      }
+      let moved = false;
+      for (let i = 0; i < 81 && !moved; i++) if (!v[i] && POP[c[i]] === 1) {
+        const d = DIGS[c[i]][0];
+        place(i, d, { t: 'naked' }, DIGS[c0[i]].filter(dd => dd !== d).map(dd => elimBy[i * 10 + dd]).filter(k => k != null));
+        moved = true;
+      }
+      for (let u = 0; u < 27 && !moved; u++) for (let d = 1; d <= 9 && !moved; d++) {
+        if (UNITS[u].some(i => v[i] === d)) continue;
+        const pos = UNITS[u].filter(i => c[i] & BIT(d));
+        if (pos.length !== 1) continue;
+        place(pos[0], d, { t: 'hidden', u }, UNITS[u].filter(i => i !== pos[0] && (c0[i] & BIT(d))).map(i => elimBy[i * 10 + d]).filter(k => k != null));
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    return { pl, contra: null };
+  }
+  function traceChain(pl, deps) {
+    const need = new Set(), stack = deps.slice();
+    while (stack.length) { const k = stack.pop(); if (need.has(k)) continue; need.add(k); stack.push(...pl[k].deps); }
+    return [...need].sort((a, b) => a - b).map(k => Object.assign({ k }, pl[k]));
+  }
+  function chainSay(st) {
+    if (st.why.t === 'start') return 'suppose ' + cellName(st.i) + ' is ' + st.d;
+    if (st.why.t === 'naked') return 'then ' + cellName(st.i) + ' can only be ' + st.d;
+    return 'then ' + st.d + ' can only go in ' + cellName(st.i) + ' in ' + unitName(st.why.u);
+  }
+  function forcingChain(v, c) {
+    let best = null;
+    for (let s = 0; s < 81; s++) {
+      if (v[s] || POP[c[s]] !== 2) continue;
+      const [a, b] = DIGS[c[s]], ra = propagate(v, c, s, a, 40), rb = propagate(v, c, s, b, 40);
+      // a contradiction: that digit is impossible
+      for (const [d, r, o] of [[a, ra, b], [b, rb, a]]) if (r.contra) {
+        const chain = traceChain(r.pl, [0].concat(r.contra.deps));
+        const score = chain.length;
+        if (!best || score < best.score) best = { score, kind: 'contra', s, d, o, chain, contra: r.contra };
+      }
+      if (ra.contra || rb.contra) continue;
+      // agreement: both digits lead to the same placement
+      const pa = {}; ra.pl.forEach((p, k) => { if (k) pa[p.i] = [p.d, k]; });
+      rb.pl.forEach((p, k) => {
+        if (!k || !pa[p.i] || pa[p.i][0] !== p.d) return;
+        const ca = traceChain(ra.pl, [pa[p.i][1]]), cb = traceChain(rb.pl, [k]), score = ca.length + cb.length;
+        if (!best || score < best.score) best = { score, kind: 'agree', s, a, b, t: p.i, d: p.d, ca, cb };
+      });
+    }
+    if (!best || best.score > 12) return null;
+    const S = best, sn = cellName(S.s);
+    const list = ch => ch.map(chainSay).join(', ');
+    if (S.kind === 'contra') {
+      const ct = S.contra, end = ct.t === 'cell' ? cellName(ct.i) + ' would have no digit left' : unitName(ct.u) + ' would have nowhere left for ' + ct.d;
+      return { id: 'forcingChain', name: 'Forcing Chain (contradiction)', tier: 9, unit: ct.t === 'unit' ? ct.u : null, elim: [[S.s, S.d]],
+        cells: S.chain.map(p => p.i), witness: ct.t === 'cell' ? [ct.i] : [], digits: [S.d],
+        fc: S,
+        q: 'Pick a cell with only two candidates and follow what each one would force.',
+        more: sn + ' is ' + S.d + ' or ' + S.o + '. Try ' + S.d + ': ' + list(S.chain) + '. Then ' + end + '. That can\'t happen, so ' + sn + ' is not ' + S.d + '.',
+        ans: 'Remove ' + S.d + ' from ' + sn + ' (so it is ' + S.o + ').' };
+    }
+    const tn = cellName(S.t);
+    return { id: 'forcingChain', name: 'Forcing Chain (both ways agree)', tier: 9, unit: null, place: [S.t, S.d],
+      cells: [S.s], witness: [S.t], digits: [S.a, S.b], fc: S,
+      q: 'Pick a cell with only two candidates and follow what each one would force.',
+      more: sn + ' is ' + S.a + ' or ' + S.b + '. If it is ' + S.a + ': ' + list(S.ca) + '. If it is ' + S.b + ': ' + list(S.cb) + '. Both ways ' + tn + ' ends up as ' + S.d + ', and one of the two must be true, so ' + tn + ' is ' + S.d + '.',
+      ans: 'Place ' + S.d + ' in ' + tn + '.' };
+  }
+
   const TECHS = [
     (v, c) => fullHouse(v),
     (v, c) => hiddenSingle(v, c, 18, 27, 'hiddenSingleBox', 'Hidden Single (block)', 1),
@@ -1108,7 +1337,11 @@ function ENGINE() {
     (v, c) => finnedFish(v, c, 3),
     (v, c) => finnedFish(v, c, 4),
     xChain,
-    xyChain
+    xyChain,
+    wxyzWing,
+    xCycle,
+    alsXz,
+    forcingChain
   ];
   function findStep(v, c) {
     for (const t of TECHS) { const s = t(v, c); if (s) return s; }
@@ -1118,6 +1351,7 @@ function ENGINE() {
   const learnId = id => (/^(finned|sashimi)/.test(id) ? 'finnedFish' : id);
   function findTech(id, v, c) {
     if (/^ur\d$/.test(id)) return urSteps(v, c, true).find(s => s.id === id) || null;
+    if (id === 'lockedCandidates') return pointing(v, c) || claiming(v, c);
     for (const t of TECHS) { const s = t(v, c); if (s && learnId(s.id) === id) return s; }
     return null;
   }
@@ -1614,6 +1848,7 @@ function render() {
     if (hs.flag) hs.flag.forEach(j => key.add(j));
     if (hs.focus != null) { zone.add(hs.focus); if (hintState.stage >= 2) key.add(hs.focus); }
   }
+  const tint = hs ? (hs.tint || (hs.als && hintState.stage >= 2 ? stepTint(hs) : null)) : null;
   const cjk = isCJK(), nmk = st.nomarks && !entry;
   // advanced hints rely on candidates: show them (faded) where the player has no pencil marks
   const showGhost = hs && hintState.stage >= 2 && hintState.cands && (hs.tier >= 3 || hs.elim);
@@ -1626,6 +1861,7 @@ function render() {
     else if (st.peers && sel >= 0 && !lock && (ROWOF[i] === ROWOF[sel] || COLOF[i] === COLOF[sel] || E.BOXOF[i] === E.BOXOF[sel])) cls += ' peer';
     if (st.highlight && hd && d === hd) cls += ' hl';
     if (key.has(i)) cls += ' key';
+    if (tint && tint[i]) cls += ' ' + tint[i];
     if (wit.has(i)) cls += ' wit';
     else if (entry && G.scanFlag && G.scanFlag.includes(i)) cls += ' wit';   // squares a scan was unsure of
     if (i === sel && !lock) cls += ' sel';
@@ -1697,6 +1933,7 @@ function render() {
   $('#tools').style.gridTemplateColumns = 'repeat(' + [...$('#tools').children].filter(x => !x.hidden).length + ',1fr)';
   $('#gLevel').textContent = entry ? 'Enter a puzzle' : G.levelName + (G.daily ? ' · Daily' : '');
   drawLinks();
+  drawWalk();
   renderTime();
 }
 function renderTime() {
@@ -1874,8 +2111,10 @@ function showHint() {
   h.innerHTML = '<p class="tap" id="hText">' + tech + ': ' + esc(txt) + '</p><div class="hbtns">' +
     (s.kind === 'marks' ? (st < 2 && s.flag.length ? '<button id="hMore">Which cells?</button>' : '') + '<button class="go" id="hFix">' + (s.flag.length ? 'Fix marks' : 'Fill in marks') + '</button>' :
     S.settings.hints === 'minor' ? '' : st < 3 ? '<button id="hMore">' + (st === 1 ? 'More' : 'Show answer') + '</button>' : '<button class="go" id="hApply">Apply</button>') +
-    (st === 1 && s.kind !== 'marks' ? '<button id="hFind">Find…</button><button id="hSteps">Steps</button>' : '') +
+    (s.id && PAGES[s.id] && s.kind !== 'marks' && S.settings.hints !== 'minor' ? '<button id="hShow">Show me</button>' : '') +
+    (st === 1 && s.kind !== 'marks' ? (s.id && PAGES[s.id] ? '' : '<button id="hFind">Find…</button>') + '<button id="hSteps">Steps</button>' : '') +
     '<button id="hDone">Done</button></div>';
+  if ($('#hShow')) $('#hShow').onclick = () => { const cands = hintState.cands; startWalk([s], PAGES[s.id], () => ''); hintState.cands = cands; };
   if ($('#hFind')) $('#hFind').onclick = () => { clearHint(false); findMenu(); };
   if ($('#hSteps')) $('#hSteps').onclick = () => { clearHint(false); openSteps(); };
   if ($('#hLearn')) $('#hLearn').onclick = e => { e.stopPropagation(); openLearn(s.id); };
@@ -2012,7 +2251,7 @@ function explainLinks(d) {
     // fish (X-Wing, Swordfish, Jellyfish, finned) and X-Chains, which can join chains through weak links.
     const only = c.map(m => m & BIT(d));
     let deeper = null;
-    for (const id of ['xWing', 'swordfish', 'jellyfish', 'finnedFish', 'xChain']) { deeper = E.findTech(id, G.vals, only); if (deeper) break; }
+    for (const id of ['xWing', 'swordfish', 'jellyfish', 'finnedFish', 'xChain', 'xCycle']) { deeper = E.findTech(id, G.vals, only); if (deeper && deeper.elim) break; deeper = null; }
     if (deeper) {
       el = deeper.elim.map(([i]) => i);
       out.push('<b>Looking further.</b> The color groups alone rule nothing out, but combining these links into a longer pattern does. I found ' + (/^[AEIOUX]/.test(deeper.name) ? 'an ' : 'a ') + '<b>' + esc(deeper.name) + '</b> for ' + d + ' (its cells are outlined in green):<br>' + esc(deeper.more));
@@ -2164,6 +2403,154 @@ function genericPages(s) {
     { title: 'Result', view: s, text: '<b>So:</b> ' + esc(s.ans) }
   ];
 }
+/* ---------- pictures for chains and groups: lines drawn over the board (X-Cycles, ALS-XZ, Forcing Chains) ---------- */
+// A line is [cellA, digitA, cellB, digitB, kind]: ls strong link, lw weak link, la/lb an arrow ("this forces that") in orange or blue.
+function linesSvg(lines) {
+  if (!lines || !lines.length) return '';
+  const pt = (i, d) => [COLOF[i] + 0.06 + ((d - 1) % 3 + 0.5) * 0.88 / 3, ROWOF[i] + 0.06 + (Math.floor((d - 1) / 3) + 0.5) * 0.88 / 3];
+  const dots = new Map();
+  const body = lines.map(([a, da, b, db, k]) => {
+    let [x1, y1] = pt(a, da), [x2, y2] = pt(b, db);
+    dots.set(a + ':' + da, [x1, y1, k]); dots.set(b + ':' + db, [x2, y2, k]);
+    if (k === 'la' || k === 'lb') {   // stop short so the arrow head sits next to the digit
+      const dx = x2 - x1, dy = y2 - y1, L = Math.sqrt(dx * dx + dy * dy) || 1;
+      x1 += dx / L * 0.14; y1 += dy / L * 0.14; x2 -= dx / L * 0.17; y2 -= dy / L * 0.17;
+    }
+    return '<line class="' + k + '" x1="' + x1.toFixed(3) + '" y1="' + y1.toFixed(3) + '" x2="' + x2.toFixed(3) + '" y2="' + y2.toFixed(3) + '"' + (k === 'la' || k === 'lb' ? ' marker-end="url(#ah' + k + ')"' : '') + '/>';
+  }).join('');
+  const defs = '<defs>' + ['la', 'lb'].map(k => '<marker id="ah' + k + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path class="' + k + 'h" d="M0 0L10 5L0 10z"/></marker>').join('') + '</defs>';
+  return '<svg class="walkLines" viewBox="0 0 9 9">' + defs + body + [...dots.values()].map(([x, y, k]) => '<circle class="c' + k + '" cx="' + x.toFixed(3) + '" cy="' + y.toFixed(3) + '" r=".13"/>').join('') + '</svg>';
+}
+function drawWalk() {
+  let box = document.getElementById('walkLayer');
+  const s = hintState && hintState.stage >= 2 && hintState.step;
+  const lines = s ? (s.lines || stepLines(s)) : null;
+  if (!lines || !lines.length || !G || entry) { if (box) box.innerHTML = ''; return; }
+  if (!box) { box = document.createElement('div'); box.id = 'walkLayer'; boardEl.appendChild(box); }
+  box.innerHTML = linesSvg(lines);
+}
+// The lines that picture a step, for hints and tutorials.
+function stepLines(s) {
+  if (s.cycle) return s.cycle.links.map(l => [l.a, s.cycle.d, l.b, s.cycle.d, l.strong ? 'ls' : 'lw']);
+  if (s.als) { const A = s.als; return [].concat(...A.xa.map(a => A.xb.map(b => [a, A.x, b, A.x, 'lw']))); }
+  if (s.wxyz) { const out = []; s.wxyz.digCells.forEach(([d, cs]) => cs.forEach((a, k) => cs.slice(k + 1).forEach(b => out.push([a, d, b, d, 'lw'])))); return out; }
+  if (s.fc) return s.fc.kind === 'contra' ? chainArrows(s.fc.chain, 'la') : chainArrows(s.fc.ca, 'la').concat(chainArrows(s.fc.cb, 'lb'));
+  return null;
+}
+// Arrows from each step of a forcing chain to the steps it forces.
+function chainArrows(ch, k) {
+  const at = {}; ch.forEach(p => (at[p.k] = p));
+  const out = [];
+  ch.forEach(p => p.deps.forEach(q => { if (at[q] && at[q].i !== p.i) out.push([at[q].i, at[q].d, p.i, p.d, k]); }));
+  return out;
+}
+function stepTint(s) {
+  const t = {};
+  if (s.als) { s.als.A.cells.forEach(i => (t[i] = 'ta')); s.als.B.cells.forEach(i => (t[i] = 'tb')); }
+  return t;
+}
+const cnm = i => E.cellName(i), lstA = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+const unm = u => (u < 9 ? 'row ' + (u + 1) : u < 18 ? 'column ' + (u - 8) : 'block ' + (u - 17));
+// Locked Candidates: pointing and claiming (box/line reduction)
+function lockedPages(s) {
+  const d = s.digits[0], here = s.unit, there = s.line, pointing = s.id === 'pointing';
+  const el = s.elim.map(([i]) => cnm(i));
+  return [
+    { title: 'Found', view: { unit: here, cells: s.cells, digits: [d], tier: 4 },
+      text: '<b>Locked Candidates (' + (pointing ? 'pointing' : 'claiming') + ')</b> on ' + d + '. In ' + unm(here) + ' (shaded), ' + d + ' can only go in ' + lstA(s.cells.map(cnm)) + '.' },
+    { title: 'Locked in', view: { units: [here, there], cells: s.cells, digits: [d], tier: 4 },
+      text: 'All of those cells are also in ' + unm(there) + '. So the ' + d + ' that ' + unm(here) + ' needs is "locked" into the cells where ' + unm(here) + ' and ' + unm(there) + ' overlap. ' + cap1(unm(there)) + ' can only hold one ' + d + ', and it will be that one.' },
+    { title: 'Result', view: Object.assign({}, s, { unit: there }),
+      text: 'So no other cell of ' + unm(there) + ' can be ' + d + ': ' + lstA(el) + ' (in red). <b>So:</b> ' + esc(s.ans) + (pointing ? ' This is called <i>pointing</i>: the block points along a line.' : ' This is called <i>claiming</i> (or box/line reduction): the line claims the digit inside the block.') }
+  ];
+}
+function cyclePages(s) {
+  const C = s.cycle, d = C.d, lines = stepLines(s), loop = C.loop;
+  const tint = {}; loop.forEach((i, k) => (tint[i] = k % 2 ? 'tb' : 'ta'));
+  const base = { cells: loop, digits: [d], tier: 8, lines };
+  const linkTxt = C.links.map(l => '• ' + cnm(l.a) + ' to ' + cnm(l.b) + ': ' + (l.strong ? '<b>strong</b> (solid green). In ' + unm(l.unit) + ', ' + d + ' fits only in these two cells, so if one isn\'t ' + d + ', the other is.' : '<b>weak</b> (dashed blue). Both are in ' + unm(l.unit) + ', so they can\'t both be ' + d + '.')).join('<br>');
+  const pages = [
+    { title: 'Found', view: base, text: '<b>' + esc(s.name) + '</b> on ' + d + '. Start at ' + cnm(loop[0]) + ' and follow the lines: ' + loop.concat([loop[0]]).map(cnm).join(' → ') + '. The path comes back to where it started, so it is a loop (a <i>cycle</i>). These are the same green and blue lines the Color tool draws in Links mode.' },
+    { title: 'The links', view: base, text: linkTxt }
+  ];
+  if (C.kind === 'loop') {
+    const el = s.elim.map(([i]) => cnm(i));
+    pages.push(
+      { title: 'Two colors', view: Object.assign({}, base, { tint, cells: [] }),
+        text: 'Strong and weak links take turns all the way round. Color the loop\'s cells orange and blue in turn, as the Color tool\'s Chain mode does. Exactly one color is all ' + d + ': if an orange cell is ' + d + ', the weak link next to it makes the blue cell not ' + d + ', the strong link after that makes the next orange cell ' + d + ', and so on round the loop. So every link has exactly one ' + d + ' at its two ends, the weak links too.' },
+      { title: 'Result', view: Object.assign({}, s, { lines }),
+        text: 'A cell outside the loop that sees both ends of a link will always see ' + an1(d) + ': ' + lstA(el) + ' (in red). <b>So:</b> ' + esc(s.ans) });
+  } else {
+    const st = loop[0];
+    pages.push(
+      { title: 'The odd one out', view: Object.assign({}, base, { cells: loop.slice(1), witness: [st] }),
+        text: 'This loop has ' + loop.length + ' links, an odd number, and the two links that meet at ' + cnm(st) + ' (outlined) are both strong. Suppose ' + cnm(st) + ' were not ' + d + '. Its first strong link makes ' + cnm(loop[1]) + ' a ' + d + '. Going round, each weak link says "not ' + d + '" and each strong link says "' + d + '", and the last strong link comes back and makes ' + cnm(st) + ' a ' + d + '. That contradicts the start.' },
+      { title: 'Result', view: Object.assign({}, s, { lines }), text: 'So ' + cnm(st) + ' must be ' + d + '. <b>So:</b> ' + esc(s.ans) });
+  }
+  return pages;
+}
+const an1 = d => (d === 8 ? 'an ' : 'a ') + d;
+function alsPages(s) {
+  const A = s.als, x = A.x, z = A.z, tint = stepTint(s);
+  const grp = (G1, nm) => nm + ' is ' + lstA(G1.cells.map(cnm)) + ' in ' + unm(G1.unit) + ': ' + G1.cells.length + (G1.cells.length > 1 ? ' cells' : ' cell') + ' holding ' + (G1.cells.length + 1) + ' digits between them (' + E.DIGS[G1.mask].join(', ') + ').';
+  const xl = stepLines(s), el = s.elim.map(([i]) => cnm(i));
+  return [
+    { title: 'Group A', view: { unit: A.A.unit, tint: { ...Object.fromEntries(A.A.cells.map(i => [i, 'ta'])) }, digits: E.DIGS[A.A.mask], cells: [], tier: 8 },
+      text: '<b>ALS-XZ</b>. ' + grp(A.A, 'Group A (orange)') + ' One digit too many for the cells: this is an <i>almost locked set</i>. If any one of its digits were taken away, the cells would have to use up all the others.' },
+    { title: 'Group B', view: { unit: A.B.unit, tint: { ...Object.fromEntries(A.B.cells.map(i => [i, 'tb'])) }, cells: [], tier: 8 },
+      text: grp(A.B, 'Group B (blue)') + ' Another almost locked set. The two groups share the digits ' + x + ' and ' + z + '.' },
+    { title: 'The link: ' + x, view: { tint, cells: A.xa.concat(A.xb), digits: [x], tier: 8, lines: xl },
+      text: 'Look at ' + x + ' (the dashed lines). Every ' + x + ' in group A (' + lstA(A.xa.map(cnm)) + ') sees every ' + x + ' in group B (' + lstA(A.xb.map(cnm)) + '). So ' + x + ' can be in group A or group B, but never both. ' + x + ' is the <i>restricted common</i> digit, the "X" of ALS-XZ.' },
+    { title: 'Why ' + z + ' is locked in', view: { tint, cells: A.zc, digits: [z], tier: 8 },
+      text: 'At least one group doesn\'t get ' + x + '. That group has lost a digit, so it is now locked: its cells must use all of its other digits, and ' + z + ' is one of them. So ' + z + ' is somewhere in ' + lstA(A.zc.map(cnm)) + ' (highlighted), in group A or in group B. ' + z + ' is the "Z".' },
+    { title: 'Result', view: Object.assign({}, s, { tint, cells: A.zc, witness: [] }),
+      text: 'A cell that sees every one of those ' + z + 's can\'t be ' + z + ': ' + lstA(el) + ' (in red). <b>So:</b> ' + esc(s.ans) }
+  ];
+}
+function forcingPages(s) {
+  const F = s.fc, st = F.s, say = p => (p.why.t === 'start' ? cnm(p.i) + ' is ' + p.d + ' (the guess)' : p.why.t === 'naked' ? cnm(p.i) + ' can only be ' + p.d + ' (every other digit is gone)' : cnm(p.i) + ' must be ' + p.d + ' (the only place for ' + p.d + ' in ' + unm(p.why.u) + ')');
+  const steps = ch => ch.map((p, k) => (k + 1) + '. ' + say(p)).join('<br>');
+  const tintOf = (ch, t) => Object.fromEntries(ch.map(p => [p.i, t]));
+  if (F.kind === 'contra') {
+    const ct = F.contra, end = ct.t === 'cell' ? cnm(ct.i) + ' has no digit left: every one of its candidates is taken by a cell it sees' : unm(ct.u) + ' has nowhere left for ' + ct.d;
+    const lines = chainArrows(F.chain, 'la');
+    return [
+      { title: 'Start', view: { cells: [st], digits: [F.d, F.o], tier: 9 },
+        text: '<b>Forcing Chain</b>. ' + cnm(st) + ' can only be ' + F.d + ' or ' + F.o + '. Let\'s see what happens if it were ' + F.d + '.' },
+      { title: 'Follow it', view: { tint: tintOf(F.chain, 'ta'), cells: [], digits: [F.d], tier: 9, lines },
+        text: 'If ' + cnm(st) + ' were ' + F.d + ', each step forces the next (orange arrows):<br>' + steps(F.chain) },
+      { title: 'It breaks', view: { tint: tintOf(F.chain, 'ta'), unit: ct.t === 'unit' ? ct.u : null, witness: ct.t === 'cell' ? [ct.i] : [], cells: [], tier: 9, lines },
+        text: 'Then ' + end + (ct.t === 'cell' ? ' (outlined).' : ' (shaded).') + ' A real solution can\'t look like that, so the guess was wrong.' },
+      { title: 'Result', view: s, text: cnm(st) + ' is not ' + F.d + ', so it is ' + F.o + '. <b>So:</b> ' + esc(s.ans) }
+    ];
+  }
+  const la = chainArrows(F.ca, 'la'), lb = chainArrows(F.cb, 'lb');
+  return [
+    { title: 'Start', view: { cells: [st], digits: [F.a, F.b], tier: 9 },
+      text: '<b>Forcing Chain</b>. ' + cnm(st) + ' can only be ' + F.a + ' or ' + F.b + '. One of them is true. Follow each in turn.' },
+    { title: 'If ' + F.a, view: { tint: tintOf(F.ca, 'ta'), cells: [], tier: 9, lines: la },
+      text: 'If ' + cnm(st) + ' is ' + F.a + ' (orange arrows):<br>' + steps(F.ca) },
+    { title: 'If ' + F.b, view: { tint: tintOf(F.cb, 'tb'), cells: [], tier: 9, lines: lb },
+      text: 'If ' + cnm(st) + ' is ' + F.b + ' (blue arrows):<br>' + steps(F.cb) },
+    { title: 'They agree', view: { tint: Object.assign(tintOf(F.ca, 'ta'), tintOf(F.cb, 'tb')), cells: [st], witness: [F.t], tier: 9, lines: la.concat(lb) },
+      text: 'Both ways end with ' + cnm(F.t) + ' as ' + F.d + ' (outlined). Since ' + cnm(st) + ' has to be one of the two, ' + cnm(F.t) + ' is ' + F.d + ' either way. <b>So:</b> ' + esc(s.ans) }
+  ];
+}
+function wxyzPages(s) {
+  const W = s.wxyz, z = W.z, el = s.elim.map(([i]) => cnm(i)), lines = stepLines(s);
+  const per = W.digCells.map(([d, cs]) => '• ' + d + ': ' + (cs.length > 1 ? lstA(cs.map(cnm)) + ', which all see each other' : 'only ' + cnm(cs[0]))).join('<br>');
+  return [
+    { title: 'Found', view: { cells: W.set, digits: s.digits, tier: 8 },
+      text: '<b>WXYZ-Wing</b>. These four cells hold only four digits between them: ' + lstA(W.set.map(i => cnm(i) + ' (' + DIGS[hintState.cands[i] || 0].join('/') + ')')) + '. Digits: ' + lstA(s.digits.map(String)) + '.' },
+    { title: 'Three tidy digits', view: { cells: W.set, digits: W.others, tier: 8, lines },
+      text: 'Where can each digit go inside the group? (Dashed lines join cells that see each other.)<br>' + per + '<br>So ' + lstA(W.others.map(String)) + ' can each fill <i>at most one</i> of the four cells.' },
+    { title: 'Why one is ' + z, view: { cells: W.zc, digits: [z], tier: 8 },
+      text: 'Four cells need four digits. ' + lstA(W.others.map(String)) + ' can cover at most three of them, so at least one cell must be ' + z + '. The ' + z + 's in the group are in ' + lstA(W.zc.map(cnm)) + ' (highlighted), and they don\'t all see each other, which is why ' + z + ' is the free digit.' },
+    { title: 'Result', view: Object.assign({}, s, { cells: W.zc }),
+      text: 'A cell that sees every one of those ' + z + 's would clash with whichever one is ' + z + ': ' + lstA(el) + ' (in red). <b>So:</b> ' + esc(s.ans) }
+  ];
+}
+const PAGES = { pointing: lockedPages, claiming: lockedPages, xCycle: cyclePages, alsXz: alsPages, forcingChain: forcingPages, wxyzWing: wxyzPages };
 /* ---------- solution steps: solve from here one step at a time, with the reason for each ---------- */
 let ST = null;   // { log: [{v, c, s, title, text}], k }
 function buildSteps() {
@@ -2230,6 +2617,11 @@ $('#stPlay').onclick = () => {
 };
 
 const FINDERS = [
+  ['lockedCandidates', 'Locked Candidates', 'pointing and claiming'],
+  ['xCycle', 'X-Cycle', 'a loop of links for one digit'],
+  ['wxyzWing', 'WXYZ-Wing', 'four cells, four digits'],
+  ['alsXz', 'ALS-XZ', 'two almost locked sets'],
+  ['forcingChain', 'Forcing Chain', 'follow both choices of a cell'],
   ['finned', 'Finned or sashimi fish', 'X-Wing, Swordfish or Jellyfish with a fin'],
   ['ur', 'Unique Rectangle', 'types 1 to 7'],
   ['xWing', 'X-Wing', ''], ['swordfish', 'Swordfish', ''], ['jellyfish', 'Jellyfish', ''],
@@ -2252,7 +2644,7 @@ function findTechnique(id) {
   else { const s = E.findTech(id, G.vals, c); list = s ? [s] : []; }
   list = dedupeSteps(list);
   if (!list.length) { hintState = null; setHintIdle('<b>No ' + esc(name) + ' right now.</b> I checked the whole board with your pencil marks and didn\'t find one that removes anything. Try again after a few more moves.'); render(); return; }
-  startWalk(list, id === 'finned' ? fishPages : genericPages, (n, k) => (n > 1 ? 'I found ' + n + '. This is number ' + (k + 1) + '. ' : ''));
+  startWalk(list, id === 'finned' ? fishPages : s0 => (PAGES[s0.id] || genericPages)(s0), (n, k) => (n > 1 ? 'I found ' + n + '. This is number ' + (k + 1) + '. ' : ''));
 }
 
 /* ---------- game menu ---------- */
@@ -2454,6 +2846,7 @@ const LEARN = [
   ['nakedSingle', 'Naked Single', 3, 'Look at a single cell and list what its row, column and block already contain. If eight different digits are there, the ninth is the answer. Pencil marks make these easy to spot: a cell with one mark left is a naked single.'],
   ['pointing', 'Pointing', 4, 'If, inside one block, a digit can only go in cells that share one row (or column), then that digit for the block must sit on that line. So you can remove it from the rest of that row or column, outside the block.'],
   ['claiming', 'Box/Line Reduction', 4, 'The reverse of pointing. If in a row (or column) a digit can only go in cells within one block, that block\'s copy of the digit must be on this line. Remove the digit from the block\'s other cells.'],
+  ['lockedCandidates', 'Locked Candidates', 4, 'The family name for pointing and claiming. When every place for a digit inside one house is also inside a second house, the digit is "locked" into the overlap. Pointing: inside a block, the digit sits on one row or column, so the rest of that line loses it. Claiming (box/line reduction): inside a row or column, the digit sits in one block, so the rest of that block loses it. In a game, Find a technique > Locked Candidates walks you through one step by step.'],
   ['nakedPair', 'Naked Pair', 5, 'Two cells in the same row, column or block that both have only the same two candidates, say 3 and 7. Between them they will use the 3 and the 7, so no other cell in that house can hold 3 or 7.'],
   ['hiddenPair', 'Hidden Pair', 5, 'Two digits that, within one house, can only go in the same two cells. Those cells must hold those two digits, so any other candidates in those two cells can be removed.'],
   ['nakedTriple', 'Naked Triple', 6, 'Three cells in a house whose candidates, put together, are only three digits. Each cell doesn\'t need all three. Those three digits are used up by those cells, so remove them from the rest of the house.'],
@@ -2478,11 +2871,17 @@ const LEARN = [
   ['xChain', 'X-Chain', 8, 'A chain for one digit that alternates strong links (in this house it is one or the other) and weak links (these two cells see each other). If the chain starts and ends with a strong link, one of its two ends must hold the digit, so any cell seeing both ends can\'t.'],
   ['xyChain', 'XY-Chain', 8, 'A chain of cells with two candidates each, every cell seeing the next and sharing a digit with it. If the first cell isn\'t Z, each cell forces the next, until the last cell is Z. When both ends can be Z, one of them must be, so a cell seeing both ends can\'t be Z. An XY-Wing is the shortest XY-Chain.'],
   ['nakedQuad', 'Naked Quad', 8, 'Four cells in a house with only four candidates between them. Remove those four digits from the house\'s other cells.'],
-  ['hiddenQuad', 'Hidden Quad', 8, 'Four digits confined to the same four cells of a house. Remove the other candidates from those cells.']
+  ['hiddenQuad', 'Hidden Quad', 8, 'Four digits confined to the same four cells of a house. Remove the other candidates from those cells.'],
+  ['wxyzWing', 'WXYZ-Wing', 8, 'The big brother of the XY-Wing and XYZ-Wing. Find four cells that see one another in a cluster (usually a pivot and three wings) and hold only four digits between them. For three of the digits, every cell holding that digit sees the others, so each can fill at most one of the four cells. Four cells can\'t be filled with three digits, so the fourth digit, Z, must be in the group. Any cell that sees every Z in the group can\'t be Z.'],
+  ['xCycle', 'X-Cycles', 8, 'An X-Chain that closes into a loop. Pick one digit and follow its links: strong (in that house the digit fits in only two cells) and weak (two cells in the same house can\'t both hold it). If strong and weak links alternate all the way round and you get back to the start, the loop\'s cells take turns being the digit, like the two colors in Simple Coloring. Every link then has exactly one copy at its ends, so a cell outside the loop that sees both ends of any link can\'t hold the digit. If the loop has an odd number of links and two strong links meet at one cell, that cell must hold the digit. The Color tool\'s Links mode draws the same lines.'],
+  ['alsXz', 'ALS-XZ', 8, 'An almost locked set (ALS) is a group of N cells in one house holding N+1 digits, for example two cells with 3, 5 and 8. Take any one digit away and the others are locked in. Find two such groups that share two digits, X and Z. If every X in the first group sees every X in the second, X can be in only one group. The other group then loses X, becomes locked, and must hold Z. So Z is in one group or the other, and a cell that sees every Z in both groups can\'t be Z.'],
+  ['forcingChain', 'Forcing Chains', 9, 'For the toughest spots. Pick a cell with only two candidates and follow each one: if it were 4, which cells would be forced (only one digit left, or only one place in a house), and what would they force next? If one choice leads to a broken grid (a cell with no digit left, or a house with nowhere for a digit), that choice is wrong. If both choices force the same cell to the same digit, that digit is right. Tidepool only uses forcing chains built from singles, and draws them as arrows.']
 ];
 const LEARN_SEC = t => (t <= 3 ? 'Getting started' : t <= 6 ? 'Enjoying sudoku' : 'Advanced techniques');
 // Example positions for each tutorial: 81 digits, then each cell's candidates as two base-32 characters.
 const EXAMPLES = {"fullHouse":["000400768070006132630720450100000000309174605000000013060050094002800570500007000828j0h00858l000000c8004o8gc0000000000000410000c1000080004q7o9md4cmc24aa00042000000000042006a4q7o9id0cic20000600065060007460000888900009d8500001100c94d969d00464211","0823060000690000800140700261060042098476291009257006082700605904500008676900070102g0000008p00a82o0p2k00000r0p0j2c000t0k0000cg004g8400000004004g4k00002k00000000000000000k0k000000000505000c0000004549004500000c0000058385070000000000444q4s000c000e","095207010487010502021080900010000480074000020056000090709020050108750249542800130140000001c0054005c0000009400940010001400001s001s00303c8600049kb49m00003kc400009l94dl14001l4600000d2c4f2400250014001d001d500050001400000014000000000000009090000030"],"hiddenSingleBox":["000400068070006100630020050100000000309174605000000013060050094002800570500007000828j0h00858la60000ca004o8kc400000e82000049a000c1a800a0004q7o9md4cmea4aa20042000000000042006a4q7o9id0ciea0000600065060007460000888900009d8500001100c94d969d00464613","0803000000090000800140700260060040090070201009007006002700605900500008606900070102g000i008p9ja82o2p2k16001r0p1j2c002t0k0000cg00cg8400004l06004h4l00262k004s0c00dg00dk000s4s000e4n004l4l000s4u00004549004500000c0d00058b8d8700002e0000444q4s000e000e","0950070104870105020000800000100004800700000200560000900000200001080502490408001301600001e1c0054005c0000009400940010001616079u009ub4303c860086bmb49m00003kc4008c9t9cdt14001l4600002f2c4f240025bk1484bd009d703g7g001400340014000000bi008200b09000003g"],"hiddenSingleLine":["000400768070006132630720459100000047309174605000000013060050094002800570500007000828j0h00858l000000c8004o8gc000000000000041000041000000004i5g9md4cmc200000042000000000042006a4q7o9id0cic20000600065020003460000888900009d8500001100c94d929900464211","0823060000690000800140700260060040090076291009007006002700605904500008676900070102g0000008p00a82o0p2k00000r0p0j2c000t0k0000cg004g8400004l06004h4l00262k004k0c00000000000s4s000e4l004l4l000s4u00004549004500000c0000058385070000000000444q4s000e000e","0950070104870105020010809000100004800740000200560000900000200001080502490408001301600001e1c0054005c0000009400940010001616001u001u00303c860086bmb49m00003kc400009l94dl14001l4600002f2c4f240025bk1484bd009d703g7g001400340014000000bi008200b09000003g"],"nakedSingle":["000400768070006132630720459100300047309174605000000013060050094002800570500007000828j0h00858l000000c8004o8gc000000000000041000041000000004i5g00d0cic200000042000000000042006a4q7o9id0cic20000600065020003460000888900009d8500001100c94d929900464211","082306050069000080014070026136004279847629135925700648270060590450000867690007012200000008900a800092k00000r0p0j2c000d0k0000cg004g8400000000004g4g0000000000000000000000000000000000050500000000004549004500000c0000058385070000000000444o4s000c0000","0030079010001000070700690004060000700092048000500063040006800208000010003059027001i5a004o0q00005o009ida4a000u4k1q5s000j004b4s00000q4s4m0047004k8l4k0j008i210500002l00001h1g23006360a100008100a1892900000k0p008k009a2a2s2s001o9s9k001900000800005950"],"pointing":["7823060500690007800140700261360042798476291359257006482700605904500008676900070120000000089008800090k00000b090j00000d0k0000c0004g8400000000004g4g0000000000000000000000000000000000050500000000004549004500000c0000058385070000000000444o4g000c0000","095207010487010562021080970013070480074000020056000790709020050108750249542800137140000001c0044004c0000008400840000001400001s001s00000c8200009g009i00001gc000009l94dl14001l4200000d0c4f0000050014001d001d500050001400000014000000000000009090000000","10003526823560870906872035000000069700906050064000080002018693530100048608630017200a0288800000000000000000009000009008800000000890000094g0h064q0p0f0000006021004a002f000b0d0000268iaha700030528002800000000000000ag008iaga20000008o0000008o88000000"],"claiming":["000400768070006132630720459100000047309174605000000013060050094002800570500007000828j0h00858l000000c8004o8gc000000000000041000041000000004i5g9md4cmc200000042000000000042006a4q7o9id0cic20000600065060007460000888900009d8500001100c94d969d00464211","7823060500690007800140700261360042798476291359257006482700605904500008676900070120000000089008800090k00000r0p0j00000d0k0000cg004g8400000000004g4g0000000000000000000000000000000000050500000000004549004500000c0000058385070000000000444o4s000c0000","10003526823560870906872035000000069700906050064000080002018693530100048608630417200a0288800000000000000000009000009008800000000810000094g0h064a0907000000602100420007000b0d0000068gaga0000305280028000000000000008g008iaga20000008g0000008g00000000"],"nakedPair":["09520701048731956202108097001307048007400002005600079073902005016875324954289613714000000180044004c0000000000000000001400001o000o00000c8200009g000i00001gc000009h144h14001l420000090c4b000005000000090009500050000000000000000000000000000000000000","10003526823560870906872035000000069700906050064000080002018693530100048608630017200a0288800000000000000000009000009008800000000890000094g0h064a090f000000602100420027000b0d0000268iaha7000305280028000000000000008g008iaga20000008g0000008o88000000","0030079010001000070700690004060000700092048000500063040006800208000010003059427001i4a004o0i00005o009ica0a000m4k1q5s000j004b4s00000q4s4m0045004k8l4k0j008i210500002l00001h1g23006360a100008100a1892900000k0p008k009a0a2k2k001o9s9k001100000000005150"],"hiddenPair":["7823060500690007800140700261360042798476291359257006482700605904500008676900070120000000089008800090k00000b090j00000d0k0000c0004g8400000000004g4g0000000000000000000000000000000000050500000000004549004500000c0000058385070000000000444o4s000c0000","09520701048731956202108097001307048007400002005600079073902005016875324954289613714000000180044004c0000000000000000001400001g000o00000c8200009g000i00001gc000008g144h14000h420000090c4b000005000000090009500050000000000000000000000000000000000000","80620500003060825052003008600058067000002600806800400010086203708740006060090080100a90000a900ad898ca8008900a9000000880000892100a1a900008e898f00008100008eacap8t2500008d8900a6000025a1008l838m008o8o0000008o0000860000000h058g008i000o0u002g24000a00"],"nakedTriple":["10003526823560870906872035000000069700906050064000080002018693530100048608630417200a0288800000000000000000009000009008800000000810000094g0h064a0907000000602100420007000b0d0000068iaga7000305280028000000000000008g008iaga20000008g0000008g00000000","0030079010001000070700690004060000707092048002500063040076800208000010003059427001g4a004o0i00005o009gca0a000m4k1g5s000h00414s00000q4s4m0044004k8l4k0j008i000500000l00001h1g00004160a10000810081890000000k0p008k009a0a2k2k001o9s9k001100000000005150","8973060450410908600620040970809600040004000000040510307560094000386459704090080560000000003000300000k00002i00220000060k00004h410005000003000k0000242g030090230k0062263i43c39022006200003200c2000000030700004347030000000000000003000300232700060000"],"hiddenTriple":["700000506508060031060100000050670200289531467076024000800006070937000602605000009008b0fcec8c600ca00008a00aa00a2a000000c000e00coeme0ca480d000c0000c000c144000000000000000000050000c00000c5ch4k000b0b8e8p0005000s000000484p4g004p00000b006e4966454900","900300040030007008000800305400000689000908000893000001107405000200670010340201007006g4g000h122100121g001q0h9a0083920030331b009a9a00b200002j0j2h0n060000003g3j1j000r002q2m0e0000002g1q1a2q2i0000500000c400c29616004gcg000084co000c0000dg00c000cg9g00","0070592130000320099231875463702146904000001020129080300548903077000200000367409005058001800000000000h180h18000060600000000000000000000000004g00000000004g00d0c00k300k0060001g000000300028000o03000000001100120000c0c10k001l481g4943000000000h000i41"],"ur1":["7823060500690407800140700261360042798476291359257006482700605904500008676900070120000000081008800090k000003000j0000050k0000c0004g8400000000004g4g0000000000000000000000000000000000050500000000004549004500000c0000058385060000000000444o4g000c0000","095401076460075019187692435546713982821946753739528641070059064954067028610204597060000004400420000000006440000420000000000000000000000000000000000000000000000000000000000000000000000000000060046450000050000000000050000050000000044004400000000","3146927586857341297925810009032050001504080904280005062001460058400500005018200400000000000000000000000000000000000000000000000001c140c0030000031004861290000300030000600060000008421840021000024a0000000c464000000b08400a49235230034000000a4940024"],"ur2":["040063750502090000603050800368942175020518000415736928056380007000620503034175080c100814200000000820060004800211c141900a0000a002100888b000000000000000000a000a00000001c14180000000000000000008300000000880a8900e1c0a1000088008900820000000000120090","0690080000050209607009060040502070899700800322183697455000730900370905000901000700d00002o0t00060j254d4800280009000065004207000l00440h001c001c0009001100000000180o000p110000000000000000000000004a1b5000004a005159000050000a00035158001a000o0q4e0054","92183050063020500054000102387940005110308020040201708078510000200400800500605070800000000001800383800006000a800c98988000060b0b000d00000000000001216140000001g009g0090002828001g001k000094009000000000989c989c00068100b4b20091950006810084008e008d00"],"ur3":["0068509140980062000059020806000890020802600499001700080605083018006314005310008002622000000240000002d00002c0900002k2k2d2900000900300034002p2c0c00002h2k0025002400000k2h0000000q0e00000s1g1k002a00aa008a0000a2000022a200000000ai2g000000288a2800b230","0950010064600050090806924355007039828000007537395286000700500649500000286002005970600004c6c00422000000027446400432100010021000000000000000919001900000000000b1b891998000000000000000000000901070047c5008005000000000d0d3d3805000000094d004d08000000","040063750502090000603050800368942005000518000415736928056380000000620503034175080c100814200000000830060004800291d1d1900a0000a002900898b000000000000012100a2a2a00000001c3c38000000000000000000a300000000880ba9abe1e0a100008800a900820000000000120092"],"ur4":["3146927586857341297925810009032050001504080904280005062001460058400500005018200400000000000000000000000000000000000000000000000001c140c0030000031004861290000300030000600060000008421840021000024a0000000c464000000b08400a49635270034000000a4940024","6895070412510000783470180654720865109130507868657014201048706525080001977061058340000000006000600000000009c188c8400000000008200008200000000008400000000840000000a000a0000000000000084000000840084000000840000000006001e180e000000008200008200000000","50020000807000860040015003700000570200000000320530000005086300900370001090051430600059000acb0898800050082888c00008q0p00d2d20000908200005505d998c80000d80070d8f898ca83cpdo0000d80000e8a1c9d80921002b0000000a2a005058000082824o000o004262000000006200"],"ur5":["1452080739267438158370150027893261545648712393120047004731890202580070016910023000000000090009000000000000000000000000000009000009898000000000000000000000000000000000000000000008g8g000050500000000000001g00100000001804009888000000000o0g00004860"],"ur6":["103006072070000056900000400010700009080509020709001040001000205620000090590600803000o00c8co008000004a004acfcf4e850000001g5i476n6m0045410e001q005e4e1k54000c0018001c00350021001k004656001k00404c0c00ccec6c0010000000684d6t6s210029000028002b2a000100","678523914912748635453196287041960700709050860065870490504617300096005170107209546000000000000000000000000000000000000000000000000000000460000000002000i060006000c000b000007060000000003000007004200000000000280060000084400000042004400004400000000","006301204042005000183400965408759000079010458005804792061008040004900816807146520ag8g0000c000006000a0000010d0000564250000000022220000000007000000001504051600001200060000001405000014000000008m00000i06000400a40m0m00002626000000008400000000000084"],"ur7":["7823060500690007800140700261360042798476291359257006482700605904500008676900070120000000089008800090k000003090j00000d0k0000c0004g8400000000004g4g0000000000000000000000000000000000050500000000004549004500000c0000058385070000000000444o4g000c0000","10003526823560870906872035000000069700906050064000080002018693530100048608630417200a0288800000000000000000009000009008800000000810000094g0h064a0907000000602100420007000a0c0000068gaga0000305280028000000000000008g008iaga20000008g0000008g00000000","80620500003060825052003008600058067000002600806800400010086203708740006060090080100a90000a900ad898ca8008900a9000000880000892100a1a900008e898f00008100008eacap8t2500008d8900a6000025a1008l838m008o8o0000000o0000060000000h058g008i000o06002g24000a00"],"bug":["09520701048731956202108097091307248087400002025600879073902005016875324954289613714000000180044004c0000000000000000001400001g000o00000c0000001g000000001g0000008g140h14000h000000090c00000005000000090009500050000000000000000000000000000000000000","735148926864209051291050004648513297157924003329800145580491072470082519912705408000000000000000000000000002400240000000000140030644400000000000000000000000000000000505000000000003030000000000014000000140000000014140000000000000000001400001400","2094005805018029048439562174320871906180097407950408021567943283840056799273684510030000025050000140030000024000014000000000000000000000000001g000000001g0000000i060000000k000000110005001400000000000000000000000000030300000000000000000000000000"],"remotePair":["8973060450410908600620040970809600040004000000040510307560094000386459704090080560000000003000300000k00002i00220000060k00004h410005000003000k0000242g030090230k0062263g43c39022006200003000c2000000030700004347030000000000000003000300232700060000","058621074420570168167048500692735841741896005835412697284160750570084010010257480840000000000840000000084000084000000000000840000000686000000000000000000000000000000060600000000000000000000000000000084000084000094840000860096840094000000000094","0189640759473521866058170908900260400564798104700830697892456315647319281006980500600000000000600000000000000000000000006000000000e000e0000050h00002k00240600000000000000060000030h00000i0000000000000000000000000000000000000000000606000000280028"],"xWing":["10003526823560870906872035000000069700906050064050080002018693530100048608630417200a0288800000000000000000009000009008800000000810000094g0h064a0907000000602100420007000a0c00000600a0a0000305280028000000000000008g00822ga20000008g0000008g00000000","806205010031608250520130086000580670005026008068004000100862037087400960600900801002800008800240084a000000028000000880000880000a02800000e810600008100000cac2100240000098800a400002481000l820i008g880000000o0000060000000h0500000i000o06002g24000a00","00500042797245683141328796550870000309056007070000050005082070000790105004967530050500005858400000000000000000000000000000000000000000000120000898a13880007000900004e03004a001619058dce00c8da15001100000c008998565600000c0012005a430000000000004142"],"xyWing":["09520701048731956202108097001307048007400002005600079073902005016875324954289613714000000180044004c0000000000000000001400001g000o00000c8200009g000i00001gc000008g144h14000h420000090c42000005000000090009500050000000000000000000000000000000000000","80620500003060825052003008600058067000502600806800400010086203708740096060090080100280000a9002d098ca8000900a9000000880000892100a12900000e810600008100000caca9002500000d8900a4000025a1000l830i008o880000000o0000060000000h0500000i000o06002g24000a00","0038040074026090300060130400049600036251387948390400002674813593485901009513064000h8100000i009i1300006100002g004g004h2ge000220000ci004i21210000000i4i420000000000000000000000000022002i1i131j000000000000000000000000000022003212000000002200006242"],"wWing":["10003526823560870906872035000000069700906050064000080002018693530100048608630417200a0288800000000000000000009000009008800000000810000094g0h064a0907000000602100420007000a0c0000068gaga0000305280028000000000000008g008i2ga20000008g0000008g00000000","0030079010001000070700690004060000700092048002500063040006800208000010003059427001g4a004o0i00005o009gca0a000m4k1o5s000h00414s00000q4s4m0045004k8l4k0j008i210500002l00001h1g00006160a100008100a1892100000k0p008k009a0a2k2k001o9s9k001100000000005150","8973060450410908600620040970809600040004000000040510307560094800386459704090080560000000003000300000k00002i00220000060k00004h410005000003000k0000242g030090230k0062263g03c09022006200003000c0000000030700000007030000000000000003000300232700060000"],"finnedFish":["000400008070006100630020050100000000309104605000000003060050094002800070500007000828j0h00a58la61600ca004o8kc400000e82000049a000c1a800a0004q7obmf4cmea4aa20042000060000042006a4q7obif0ciea4b00600065060007460000888900009d850k001100c94d969d00465713","0803000000090000800140700260060040090070201009007006002700605900500008000000070103g000i008p9ja82o2p3k16001r0p1j2c002t0k0000cg00cg8400004l06004h4l00262k004s0c00dg00dk000s4s000e4n004l4l000s4u00004549004500000c1d00058b8d87003c2e5c9c44cqcs000e000e","0950070104870105020000800000100004800700000200560000900000200001080502490408001301600001e1c0054005c0000009400940010001616079u009ub4303c860086bmb49m00003kc4008c9t9cdt14001l4600002f2c4f240025bk1484bd009d703g7g001400340014000000bi008200b09000003g"],"swordfish":["8062050000316082505200300860005806700050260080680040001008620370874009606009008010028000089002d098ca8000000a8000000880000882100a12900000e810600008100000caca9002500000d8900a4000025a1000l830i008o880000000o0000060000000h0500000i000o06002g24000a00","137804029589002004462090000976485231345129876821300495210940057054200900090000142000000001g001g00000000003005003411000000002g00052g41440000000000000000000000000000000000000000000030300000000000440000501400003000000021050050443000441g2k70000000","79682001001006700000290060000000004090104080503000000000900640000379008005003800100000000000s0k000c4s004o0c0000868mce4s4800000h0d002k6c5i726g1n6087a700b60032001600060036005q006o1j6083a3b2b2436200030h00002m261b1a0000000r0i00121a00280a0000a29200"],"xyzWing":["0006900707001502040004720809317256482479860036583147000702690003090470000600310074p420u0000440l000h00c0140000440094000h811k0000008l00900000000000000000000000000000000h0h000000000000000082824p000o0000004t0l0h0043004g00004h1j124o000q4g0000co8i00","000059700020701050700246018000027001168495273270160000380570006590600047607900000480d1944000000160ac8009c0044009c0088000k8k000000840000880s8s4400005o500000000000000000000000000s000044coc08o00000b00000a81820000000300454645000000090000454e4l460i","90070105080009510017502069041980000526715490058327946109804251005291000004150700900061800540044004a0006181c0000002c2a0000000c004400004c000000001414222200000000000000004444000000000000000000340000140000000034340000000054646c7c140000005000460600"],"jellyfish":["000400008070006100630020050100000000309104605000000003060050094002800070500007000828j0h00a58la61600ca004o8kc400000e82000049a000c1a800a0004q7obmf4cmea4aa20042000060000042006a4q7obif0ciea4b00600065060007460000888900009d850k001100c94d969d00465713","0803000000090000800140700260060040090070201009007006002700605900500008000000070103g000i008p9ja82o2p3k16001r0p1j2c002t0k0000cg00cg8400004l06004h4l00262k004s0c00dg00dk000s4s000e4n004l4l000s4u00004549004500000c1d00058b8d87003c2e5c9c44cqcs000e000e","0950070104870105020000800000100004800700000200560000900000200001080502490408001301600001e1c0054005c0000009400940010001616079u009ub4303c860086bmb49m00003kc4008c9t9cdt14001l4600002f2c4f240025bk1484bd009d703g7g001400340014000000bi008200b09000003g"],"simpleColoring":["0030079010001000070700690004060000707092048002500063040076800208000010003059427001g4a004o0i00005o009gca0a000m4k1g5s000h00414s00000q4s4m0045004k8l4k0j008i000500000l00001h1g00004160a10000810081890000000k0p008k009a0a2k2k001o9s9k001100000000005150","0004137007006520300139875028051700000008200000005368003027984100800410071740650000i0id000000000d0d00088c00000008100c9180000000000001800009e00000088969a9c989c2100008895bo8t8a8a2100000000aa89001g0000000000001g9g0090060000161i0000000006000086c2c4","00158040059002060800007002006090013095000020701300208008009530010906085000580470036260000009000a0840000280d00050021005c0c581900918g008l620062000o6000000o000048150555001800280000300o008g00903a003a23000000191b002e0026002400000a160600000500009193"],"xChain":["0004137007006520300139875028051700000008200000005368003027984100800410071740650000i0id000000000d0d00088c00000008100c9180000000000001800009e00000088969a9c989c2100008895bo8t8a8a2100000000aa89001g0000000000001g9g0090060000160i0000000006000086c2c4","670503000910700630400196207041900000009050800000000490504617000096005000107209546000042004a008141c900004i000a4800004o000k4k000000004g00660000003042243i0m2616000c000b003307661m0k443043000007004200000000844284060000484c00216343004400004400000000","00158040059002060800007002006090013095000020701300208008009530010906085000580470036260000009000a0840000280d00050021005c0c581900918g008l620062000o6000000o000048150555001800280000300o008g009032003a23000000191b002e0026002400000a160600000500009193"],"xyChain":["10003526823560870906872035000000069700906050064050080002018693530100048608630417200a0288800000000000000000009000009008800000000810000094g0h064a0907000000602100420007000a0c00000600a0a0000305280028000000000000008g00822g220000008g0000008g00000000","8062050000316082505200300860005806700050260080680040001008620370874009606009008010028000089002d098ca8000000a8000000880000882100a12900000e810600008100000cac29002500000d8900a4000025a1000l830i008o880000000o0000060000000h0500000i000o06002g24000a00","305004000400000500800517043001652034040070050250401607592746318034100005100325409002300c2d000e3e2130023a0c2d4c400e213001290000000820000a06000000000c00000900054c000c403000300004400c40000c00000000000000000000030000000c0c0223200007070000000003000"],"nakedQuad":["0582479000000057427421090000830000790069031000900002300000063050605000000000180901400000000000011059105815450000000000000000014004g5g440r0000181i0b1o00000q2200006i00004g480p002p787g09000058c921a928a200004300cd00a900a60a4843690q262o2c0000180038","023607000600001000405200007091500743534170080060003510300704908000300004040900370c1000000co00498g0h0060e048cs004a8m0i00410000c4c051940042000000525200000000000000008212009262006248ca00000082000h12001300001i00e36hf200535i131i0043005200535i00001j","30206007050170200660050800020008090795000003840800000070080100980067310416092078300c8000900884o000h00c800008c004c880000a8a8008d000e8b030005140c001o001p000000300b09381a0000002500068gb01i130j000e0c000o001i120000828g000000000i0000000o00000o000000"],"hiddenQuad":["000400768070006132630720459100000047309174605000000013060050094002800570500007000828j0h00858l000000c8004o8gc000000000000041000041000000004i5g9md4cmc200000042000000000042006a4q7o9id0cic20000600065020003460000888900009d8500001100c94d929900464211","0823060000690000800140700261360042798476291009257006482700605904500008676900070102g0000008p00a80g0p2k00000r0p0j2c000t0k0000cg004g8400000000004g4g00000000000000000000000k0k00000000050500000000004549004500000c0000058385070000000000444q4s000c000e","0950070104870105020000800000100004800700000200560000900000200001080502490408001301600001e1c0054005c0000009400940010001616079u009ub4303c860086bmb49m00003kc4008c9t9cdt14001l4600002f2c4f240025bk1484bd009d703g7g001400340014000000bi008200b09000003g"]};
+Object.assign(EXAMPLES, {"wxyzWing":["81500060930061050000680501296840300000098100600170689068004700000406000710000046000000006240a002c0000a2a200008800684828a80000a400240000000000000i00232g0h2o2u26000000060u000q0u00000i0000000s0000860n0000870m0l0i8m000n00c2874m0000ama60m84c200004k","8052174000100090579075302180503010060000000057009050201700905026201507805087000010014000000000094840e001e5858001400000018000000180000000a008a006a00c0a8000edc9f587a5ac52c00005c1d00580045000c00000c58005c001c0000008c00000c00008c008c00001a0e949c00","200170089078020000309805200703008192006092730092317608007230901001080020920001803001o0o00001c0s00001p000098009c0s1p1o001900001800003938000o001o1o000000004p4p000o000000000o0o0000000000000o005o5o00000018001o001o1s00bo00980o003o00000o3o1o00003o00"],"xCycle":["0030200900200040000000085029000023002060009050056000073087000000004000700100604007p7o000h003h7100597h00a18lal0071555539b8a985a500001d000068294h6p00005959006c00456d25004900494c0000cd85434b00009o00008h8h131j911g9g8200cl8l5300d52g00a2cm008k004mc4","0150000093000105000008000120684030000009010000007068906800070000040600071000004606a0000162e0a346c0000aab212008a006858a8a8b000as8o340000ai0000000i00232i0h2q2u26004i00362u1s0q0u07000i0000000t0000860n8u00870m0l8i8m000n00ci874m0000ama60mcmci00004k","0000020891723895640005001020080032417000009089048006003050010202000080950402000100o0k1429310024000000000000000000000058c0940030180024001g1g00a0a000000000000605091i18000g0000030000032g002k2400c000b08800680030001131300c000c00005000b000ak2g440034"],"alsXz":["81500060930061050000680501296840300000098100600170689068004700000406000710000046000000006240a002c0000a2a200008800684828a80000a400240000000000000i00232i0h2q2u26000000060u000q0u00000i0000000s0000860n0000870m0l0i8m000n00c2874m0000ama60m84c200004k","0000020891723895640005001020080032017000009089048006003050010202000080950402000100o0k1439390024000000000000000000000058c0940038380024001g1g00a8a800002800000605191q1o000o0000030000032g002k2400c000b8b800680030001131383c002c00005000b000bk3g640034","000000250020000009000590734040057001000080000800360090214036000300000010069000000b9e47579294d0000503p007l79294d515000114051000043000000900016820000545200bhak3n8b008b1s3a3m002g2j00000b0o002i000000e00000cg606g006g6gea2acqdo007i2g00006b2b4r4s6a6m"],"forcingChain":["8052174000100090579075302180503010060000000057009050201700905026201507805087000010014000000000094840e001e5858001400000018000000180000000a008a006a00c0a8000edc93587a5ac12c00005c1100580045000c00000c58005c001c0000008c00000c00008c008c00001a0e949c00","000034075000078600700059100800903050605801709090705001006307002003592000200406000815043130000c200000s0u8b030000008a0c001e4a120000004e4c002121001a000a0018000e00000a00000e000c000a001a004e58008p4o000041008o4900096900000000485978006ge10041004kc564","0400503026000000400070806000604000008009070040000030600050407000900000081060700508000c131009100e100004nc7278783ch00ah8m0n0007008b00818ham008700034jcje7al000n070013000j0700aq2j8b4j0300cj00ah0646005700d30087952e000e1n171j0b07000046004600c28a0084"]});
+EXAMPLES.lockedCandidates = [EXAMPLES.pointing[0], EXAMPLES.claiming[0], EXAMPLES.pointing[1]];
 let tut = null;   // { k: index in LEARN, ex: example number, stage: 0 look, 1 pattern, 2 result }
 function decodeEx(str) {
   const v = str.slice(0, 81).split('').map(Number), c = [];
@@ -2515,7 +2914,7 @@ function miniBoard(v, c, s, stage, showC) {
   const place = stage >= 2 && s.place ? s.place : null;
   let h = '<div class="board mini" aria-label="Example board">';
   for (let i = 0; i < 81; i++) {
-    let cls = 'cell r' + ROWOF[i] + ' c' + COLOF[i] + (v[i] ? ' given' : '') + (zone.has(i) ? ' zone' : '') + (key.has(i) ? ' key' : '') + (wit.has(i) ? ' wit' : '');
+    let cls = 'cell r' + ROWOF[i] + ' c' + COLOF[i] + (v[i] ? ' given' : '') + (zone.has(i) ? ' zone' : '') + (key.has(i) ? ' key' : '') + (wit.has(i) ? ' wit' : '') + (stage >= 1 && s.als && stepTint(s)[i] ? ' ' + stepTint(s)[i] : '');
     let inner = '';
     if (v[i]) inner = glyph(v[i]);
     else if (place && place[0] === i) inner = '<span class="placed">' + glyph(place[1]) + '</span>';
@@ -2530,7 +2929,7 @@ function miniBoard(v, c, s, stage, showC) {
     }
     h += '<div class="' + cls + '">' + inner + '</div>';
   }
-  return h + '</div>';
+  return h + (stage >= 1 && showC ? linesSvg(stepLines(s)) : '') + '</div>';
 }
 function renderTut() {
   const [id, title, tier, body] = LEARN[tut.k], exs = EXAMPLES[id] || [];
