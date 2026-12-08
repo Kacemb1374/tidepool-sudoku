@@ -565,14 +565,14 @@ function renderMenu() {
   if (c) h += '<button class="mbtn primary" id="mCont">Continue <small>' + esc(c.levelName) + ' · ' + fmt(c.time) + '</small></button>';
   h += '<button class="mbtn" data-go="daily">Today\'s puzzles <small>' + done + ' of ' + DAILY_LEVELS.length + ' done</small></button>';
   h += '<button class="mbtn" data-go="levels">New game <small>9 levels</small></button>';
+  h += '<button class="mbtn" id="mScan">Scan a puzzle <small>camera or photo</small></button>';
+  h += '<button class="mbtn" id="mEnter">Enter a puzzle <small>type it in</small></button>';
   const last = S.settings.lastLevel == null ? 3 : S.settings.lastLevel;
   h += '<button class="mbtn" id="mAgain">Another ' + LEVELS[last].name + '</button>';
   h += '<button class="mbtn" id="mWild">Surprise me <small>random level</small></button>';
   if (S.saved.length) h += '<button class="mbtn" data-go="saved">Saved games <small>' + S.saved.length + '</small></button>';
   const sty = currentStyle();
   h += '<button class="mbtn" data-go="styles">Style of play <small>' + esc(sty ? sty.name : 'Custom') + '</small></button>';
-  h += '<button class="mbtn" id="mEnter">Enter a puzzle <small>type it in</small></button>';
-  h += '<button class="mbtn" id="mScan">Scan a puzzle <small>camera or photo</small></button>';
   $('#menuList').innerHTML = h;
   if (c) $('#mCont').onclick = () => openGame(S.cur);
   $('#mAgain').onclick = () => startNew(last);
