@@ -658,6 +658,222 @@ function ENGINE() {
     return null;
   }
 
+  // ---------- WXYZ-Wing: four cells with four digits, only one of which isn't confined to cells that see each other ----------
+  function wxyzWing(v, c) {
+    let best = null;
+    for (let p = 0; p < 81; p++) {
+      if (v[p] || POP[c[p]] < 2) continue;
+      const pool = PEERS[p].filter(j => j > -1 && !v[j] && POP[c[j]] >= 2 && POP[c[j] | c[p]] <= 4);
+      for (let a = 0; a < pool.length; a++) for (let b = a + 1; b < pool.length; b++) for (let e = b + 1; e < pool.length; e++) {
+        const set = [p, pool[a], pool[b], pool[e]];
+        const m = c[p] | c[pool[a]] | c[pool[b]] | c[pool[e]];
+        if (POP[m] !== 4) continue;
+        const loose = DIGS[m].filter(d => { const cs = set.filter(i => c[i] & BIT(d)); return !cs.every(i => cs.every(j => i === j || SEES[i][j])); });
+        if (loose.length !== 1) continue;
+        const z = loose[0], zc = set.filter(i => c[i] & BIT(z)), elim = [];
+        for (let i = 0; i < 81; i++) if (!v[i] && (c[i] & BIT(z)) && !set.includes(i) && zc.every(j => SEES[i][j])) elim.push([i, z]);
+        if (!elim.length) continue;
+        const k = set.slice().sort((x, y) => x - y).join(',');
+        if (!best || elim.length > best.elim.length) best = { set, m, z, zc, elim, k };
+      }
+      if (best) break;
+    }
+    if (!best) return null;
+    const { set, m, z, zc, elim } = best, others = DIGS[m].filter(d => d !== z);
+    return { id: 'wxyzWing', name: 'WXYZ-Wing', tier: 8, elim, unit: null, cells: set, digits: DIGS[m],
+      wxyz: { set, z, zc, others, digCells: others.map(d => [d, set.filter(i => c[i] & BIT(d))]) },
+      q: 'Look for four cells, all near one another, that hold only four different digits between them.',
+      more: listAnd(set.map(i => cellName(i) + ' (' + DIGS[c[i]].join('/') + ')')) + ' hold only ' + listAnd(DIGS[m].map(String)) + '. For ' + listAnd(others.map(String)) + ', every cell holding that digit sees the others, so each of those digits can fill at most one of the four cells. Three digits can\'t fill four cells, so one of the cells must be ' + z + '. A cell that sees every ' + z + ' in the group (' + listAnd(zc.map(cellName)) + ') can\'t be ' + z + '.',
+      ans: cap(elimText(elim)) + '.' };
+  }
+  // ---------- X-Cycles: a closed loop for one digit, strong and weak links alternating ----------
+  function linkUnit(a, b, strongOnly, v, c, d) {
+    for (const u of UNIT_OF[a]) if (UNIT_OF[b].includes(u)) {
+      if (!strongOnly) return u;
+      if (UNITS[u].filter(i => !v[i] && (c[i] & BIT(d))).length === 2) return u;
+    }
+    return null;
+  }
+  function xCycle(v, c) {
+    for (let maxLen = 4; maxLen <= 8; maxLen++) for (let d = 1; d <= 9; d++) {
+      const adj = strongLinks(v, c, d), cand = [];
+      for (let i = 0; i < 81; i++) if (!v[i] && (c[i] & BIT(d))) cand.push(i);
+      const starts = Object.keys(adj).map(Number);
+      let found = null;
+      const dfs = (path, types, nextS) => {
+        if (found) return;
+        const cur = path[path.length - 1], s = path[0];
+        const next = nextS ? [...adj[cur]] : cand.filter(j => SEES[cur][j] && (adj[j] || j === s));
+        for (const j of next) {
+          if (found) return;
+          if (j === s) {
+            const n = path.length;
+            if (n !== maxLen) continue;
+            const links = types.concat([nextS ? 'S' : 'W']), loop = path.slice();
+            if (!nextS && n >= 4) {
+              // continuous loop: every weak link becomes strong, so cells seeing both ends of any link lose d
+              const elim = [], pairs = loop.map((a, k) => [a, loop[(k + 1) % n]]);
+              for (const i of cand) if (!loop.includes(i) && pairs.some(([a, b]) => SEES[i][a] && SEES[i][b])) elim.push([i, d]);
+              if (elim.length) found = { kind: 'loop', loop, links, elim };
+            } else if (nextS && n >= 3 && n % 2 === 1) {
+              found = { kind: 'place', loop, links };
+            }
+            continue;
+          }
+          if (path.includes(j) || path.length >= maxLen) continue;
+          path.push(j); types.push(nextS ? 'S' : 'W');
+          dfs(path, types, !nextS);
+          path.pop(); types.pop();
+        }
+      };
+      for (const s of starts) { dfs([s], [], true); if (found) break; }
+      if (!found) continue;
+      const { loop, links } = found, n = loop.length;
+      const lk = loop.map((a, k) => { const b = loop[(k + 1) % n], S = links[k] === 'S'; return { a, b, strong: S, unit: linkUnit(a, b, S, v, c, d) }; });
+      const say = l => cellName(l.a) + (l.strong ? ' = ' : ' - ') + cellName(l.b) + (l.strong ? ' (the only two places for ' + d + ' in ' + unitName(l.unit) + ')' : ' (both in ' + unitName(l.unit) + ')');
+      const route = loop.concat([loop[0]]).map(cellName).join(' → ');
+      const base = { id: 'xCycle', tier: 8, unit: null, cells: loop, digits: [d], cycle: { d, loop, links: lk, kind: found.kind },
+        q: 'Follow the links for ' + d + ' (strong: only two places in a house; weak: two cells that see each other) and look for a loop that comes back to where it started.' };
+      if (found.kind === 'loop') {
+        return Object.assign(base, { name: 'X-Cycle (continuous loop)', elim: found.elim,
+          more: 'Loop for ' + d + ': ' + route + '. Links: ' + lk.map(say).join('; ') + '. Strong and weak links alternate all the way round, so the loop\'s cells are ' + d + ' and not-' + d + ' in turn: either every other cell is ' + d + ', or the rest are. Either way each link has exactly one ' + d + ' at its ends. So a cell outside the loop that sees both ends of any link can\'t be ' + d + '.',
+          ans: cap(elimText(found.elim)) + '.' });
+      }
+      const s = loop[0];
+      return Object.assign(base, { name: 'X-Cycle (two strong links meet)', place: [s, d], elim: null, cells: loop.slice(1), witness: [s],
+        more: 'Loop for ' + d + ': ' + route + '. Links: ' + lk.map(say).join('; ') + '. The loop has an odd number of links, and the two links that meet at ' + cellName(s) + ' are both strong. Suppose ' + cellName(s) + ' were not ' + d + '. Going round, the cells would have to be ' + d + ', not ' + d + ', ' + d + ', … and the last strong link would force ' + cellName(s) + ' to be ' + d + ' after all. That\'s impossible, so ' + cellName(s) + ' is ' + d + '.',
+        ans: 'Place ' + d + ' in ' + cellName(s) + '.' });
+    }
+    return null;
+  }
+  // ---------- ALS-XZ: two almost locked sets joined by a restricted common digit ----------
+  function alsList(v, c) {
+    const out = [], seen = new Set();
+    for (let u = 0; u < 27; u++) {
+      const em = UNITS[u].filter(i => !v[i]);
+      for (let n = 1; n <= Math.min(4, em.length - 1); n++) for (const cs of combos(em, n)) {
+        let m = 0; for (const i of cs) m |= c[i];
+        if (POP[m] !== n + 1) continue;
+        const k = cs.join(','); if (seen.has(k)) continue; seen.add(k);
+        out.push({ cells: cs, mask: m, unit: u });
+      }
+    }
+    return out;
+  }
+  function alsXz(v, c) {
+    const L = alsList(v, c);
+    let best = null;
+    for (let a = 0; a < L.length; a++) for (let b = a + 1; b < L.length; b++) {
+      const A = L[a], B = L[b];
+      if (A.cells.some(i => B.cells.includes(i))) continue;
+      const common = A.mask & B.mask;
+      if (POP[common] < 2) continue;
+      for (const x of DIGS[common]) {
+        const xa = A.cells.filter(i => c[i] & BIT(x)), xb = B.cells.filter(i => c[i] & BIT(x));
+        if (!xa.every(i => xb.every(j => SEES[i][j]))) continue;
+        for (const z of DIGS[common & ~BIT(x)]) {
+          const zc = A.cells.concat(B.cells).filter(i => c[i] & BIT(z)), elim = [];
+          for (let i = 0; i < 81; i++) if (!v[i] && (c[i] & BIT(z)) && !A.cells.includes(i) && !B.cells.includes(i) && zc.every(j => SEES[i][j])) elim.push([i, z]);
+          if (!elim.length) continue;
+          const size = A.cells.length + B.cells.length;
+          if (!best || size < best.size) best = { A, B, x, z, xa, xb, zc, elim, size };
+        }
+      }
+    }
+    if (!best) return null;
+    const { A, B, x, z, xa, xb, zc, elim } = best;
+    const desc = S => listAnd(S.cells.map(cellName)) + ' in ' + unitName(S.unit) + ' (' + S.cells.length + (S.cells.length > 1 ? ' cells' : ' cell') + ', ' + (S.cells.length + 1) + ' digits: ' + DIGS[S.mask].join(', ') + ')';
+    return { id: 'alsXz', name: 'ALS-XZ', tier: 8, elim, unit: null, cells: A.cells, witness: B.cells, digits: [x, z],
+      als: { A, B, x, z, xa, xb, zc },
+      q: 'Look for two groups of cells where each group has one more digit than cells, and that share two digits.',
+      more: 'Group A is ' + desc(A) + '. Group B is ' + desc(B) + '. Each is an "almost locked set": take one digit away and the rest are locked in. Both groups can hold ' + x + ', and every ' + x + ' in A sees every ' + x + ' in B, so ' + x + ' can be in at most one of the groups. The group without ' + x + ' becomes locked, so it must use all its other digits, including ' + z + '. So ' + z + ' is in A or in B. A cell that sees every ' + z + ' in both groups (' + listAnd(zc.map(cellName)) + ') can\'t be ' + z + '.',
+      ans: cap(elimText(elim)) + '.' };
+  }
+  // ---------- Forcing chains: try both digits of a two-digit cell and follow the singles ----------
+  function propagate(v0, c0, i0, d0, limit) {
+    const v = v0.slice(), c = c0.slice(), elimBy = {}, pl = [];
+    const place = (i, d, why, deps) => {
+      const k = pl.length; pl.push({ i, d, why, deps });
+      v[i] = d;
+      for (const dd of DIGS[c[i]]) if (dd !== d && elimBy[i * 10 + dd] == null) elimBy[i * 10 + dd] = k;
+      c[i] = 0;
+      for (const j of PEERS[i]) if (c[j] & BIT(d)) { c[j] &= ~BIT(d); elimBy[j * 10 + d] = k; }
+    };
+    place(i0, d0, { t: 'start' }, []);
+    while (pl.length <= limit) {
+      for (let i = 0; i < 81; i++) if (!v[i] && !c[i]) return { pl, contra: { t: 'cell', i, deps: DIGS[c0[i]].map(dd => elimBy[i * 10 + dd]).filter(k => k != null) } };
+      for (let u = 0; u < 27; u++) for (let d = 1; d <= 9; d++) {
+        if (UNITS[u].some(i => v[i] === d)) continue;
+        if (UNITS[u].some(i => c[i] & BIT(d))) continue;
+        return { pl, contra: { t: 'unit', u, d, deps: UNITS[u].filter(i => c0[i] & BIT(d)).map(i => elimBy[i * 10 + d]).filter(k => k != null) } };
+      }
+      let moved = false;
+      for (let i = 0; i < 81 && !moved; i++) if (!v[i] && POP[c[i]] === 1) {
+        const d = DIGS[c[i]][0];
+        place(i, d, { t: 'naked' }, DIGS[c0[i]].filter(dd => dd !== d).map(dd => elimBy[i * 10 + dd]).filter(k => k != null));
+        moved = true;
+      }
+      for (let u = 0; u < 27 && !moved; u++) for (let d = 1; d <= 9 && !moved; d++) {
+        if (UNITS[u].some(i => v[i] === d)) continue;
+        const pos = UNITS[u].filter(i => c[i] & BIT(d));
+        if (pos.length !== 1) continue;
+        place(pos[0], d, { t: 'hidden', u }, UNITS[u].filter(i => i !== pos[0] && (c0[i] & BIT(d))).map(i => elimBy[i * 10 + d]).filter(k => k != null));
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    return { pl, contra: null };
+  }
+  function traceChain(pl, deps) {
+    const need = new Set(), stack = deps.slice();
+    while (stack.length) { const k = stack.pop(); if (need.has(k)) continue; need.add(k); stack.push(...pl[k].deps); }
+    return [...need].sort((a, b) => a - b).map(k => Object.assign({ k }, pl[k]));
+  }
+  function chainSay(st) {
+    if (st.why.t === 'start') return 'suppose ' + cellName(st.i) + ' is ' + st.d;
+    if (st.why.t === 'naked') return 'then ' + cellName(st.i) + ' can only be ' + st.d;
+    return 'then ' + st.d + ' can only go in ' + cellName(st.i) + ' in ' + unitName(st.why.u);
+  }
+  function forcingChain(v, c) {
+    let best = null;
+    for (let s = 0; s < 81; s++) {
+      if (v[s] || POP[c[s]] !== 2) continue;
+      const [a, b] = DIGS[c[s]], ra = propagate(v, c, s, a, 40), rb = propagate(v, c, s, b, 40);
+      // a contradiction: that digit is impossible
+      for (const [d, r, o] of [[a, ra, b], [b, rb, a]]) if (r.contra) {
+        const chain = traceChain(r.pl, [0].concat(r.contra.deps));
+        const score = chain.length;
+        if (!best || score < best.score) best = { score, kind: 'contra', s, d, o, chain, contra: r.contra };
+      }
+      if (ra.contra || rb.contra) continue;
+      // agreement: both digits lead to the same placement
+      const pa = {}; ra.pl.forEach((p, k) => { if (k) pa[p.i] = [p.d, k]; });
+      rb.pl.forEach((p, k) => {
+        if (!k || !pa[p.i] || pa[p.i][0] !== p.d) return;
+        const ca = traceChain(ra.pl, [pa[p.i][1]]), cb = traceChain(rb.pl, [k]), score = ca.length + cb.length;
+        if (!best || score < best.score) best = { score, kind: 'agree', s, a, b, t: p.i, d: p.d, ca, cb };
+      });
+    }
+    if (!best || best.score > 12) return null;
+    const S = best, sn = cellName(S.s);
+    const list = ch => ch.map(chainSay).join(', ');
+    if (S.kind === 'contra') {
+      const ct = S.contra, end = ct.t === 'cell' ? cellName(ct.i) + ' would have no digit left' : unitName(ct.u) + ' would have nowhere left for ' + ct.d;
+      return { id: 'forcingChain', name: 'Forcing Chain (contradiction)', tier: 9, unit: ct.t === 'unit' ? ct.u : null, elim: [[S.s, S.d]],
+        cells: S.chain.map(p => p.i), witness: ct.t === 'cell' ? [ct.i] : [], digits: [S.d],
+        fc: S,
+        q: 'Pick a cell with only two candidates and follow what each one would force.',
+        more: sn + ' is ' + S.d + ' or ' + S.o + '. Try ' + S.d + ': ' + list(S.chain) + '. Then ' + end + '. That can\'t happen, so ' + sn + ' is not ' + S.d + '.',
+        ans: 'Remove ' + S.d + ' from ' + sn + ' (so it is ' + S.o + ').' };
+    }
+    const tn = cellName(S.t);
+    return { id: 'forcingChain', name: 'Forcing Chain (both ways agree)', tier: 9, unit: null, place: [S.t, S.d],
+      cells: [S.s], witness: [S.t], digits: [S.a, S.b], fc: S,
+      q: 'Pick a cell with only two candidates and follow what each one would force.',
+      more: sn + ' is ' + S.a + ' or ' + S.b + '. If it is ' + S.a + ': ' + list(S.ca) + '. If it is ' + S.b + ': ' + list(S.cb) + '. Both ways ' + tn + ' ends up as ' + S.d + ', and one of the two must be true, so ' + tn + ' is ' + S.d + '.',
+      ans: 'Place ' + S.d + ' in ' + tn + '.' };
+  }
+
   const TECHS = [
     (v, c) => fullHouse(v),
     (v, c) => hiddenSingle(v, c, 18, 27, 'hiddenSingleBox', 'Hidden Single (block)', 1),
@@ -685,7 +901,11 @@ function ENGINE() {
     (v, c) => finnedFish(v, c, 3),
     (v, c) => finnedFish(v, c, 4),
     xChain,
-    xyChain
+    xyChain,
+    wxyzWing,
+    xCycle,
+    alsXz,
+    forcingChain
   ];
   function findStep(v, c) {
     for (const t of TECHS) { const s = t(v, c); if (s) return s; }
@@ -695,6 +915,7 @@ function ENGINE() {
   const learnId = id => (/^(finned|sashimi)/.test(id) ? 'finnedFish' : id);
   function findTech(id, v, c) {
     if (/^ur\d$/.test(id)) return urSteps(v, c, true).find(s => s.id === id) || null;
+    if (id === 'lockedCandidates') return pointing(v, c) || claiming(v, c);
     for (const t of TECHS) { const s = t(v, c); if (s && learnId(s.id) === id) return s; }
     return null;
   }
