@@ -850,6 +850,7 @@ function render() {
     if (st.highlight && hd && d === hd) cls += ' hl';
     if (key.has(i)) cls += ' key';
     if (wit.has(i)) cls += ' wit';
+    else if (entry && G.scanFlag && G.scanFlag.includes(i)) cls += ' wit';   // squares a scan was unsure of
     if (i === sel && !lock) cls += ' sel';
     if (d && !G.givens[i] && (((showMist === 'incorrect' || (G.showWrongUntil || 0) > Date.now()) && d !== G.sol[i]) || (conf && conf.has(i)))) cls += ' bad';
     if (entry && d && conf && conf.has(i)) cls += ' bad';
@@ -1599,9 +1600,23 @@ function shrinkImage(file) {
     img.src = url;
   });
 }
+function applyScan(digits, unsure) {
+  if (!entry) startEntry();
+  G.vals = digits.slice(); G.givens = digits.slice(); G.scanFlag = unsure.slice(); sel = -1; lock = 0;
+  render();
+  const n = digits.filter(Boolean).length;
+  setHintIdle('Read ' + n + ' clues from your photo.' + (unsure.length ? ' The ' + (unsure.length === 1 ? 'square' : unsure.length + ' squares') + ' outlined in green ' + (unsure.length === 1 ? 'was' : 'were') + ' hard to read: check ' + (unsure.length === 1 ? 'it' : 'them') + ' first.' : '') + ' Compare the board with the page, tap any square to fix a digit, then tap Check & play.');
+}
 scanInput.onchange = async () => {
   const f = scanInput.files && scanInput.files[0];
   if (!f) return;
+  // The offline build reads the photo on the phone itself (scan-local.js) instead of asking Claude.
+  if (window.TPScan) {
+    let r = null;
+    try { r = await window.TPScan.read(f); } catch (e) { toast((e && e.userMsg) || 'Couldn\'t read that photo. Try again with the whole grid flat and in focus.'); return; }
+    if (r) applyScan(r.digits, r.unsure || []);
+    return;
+  }
   const sample = await getSampler();
   if (!sample) { toast('Scanning isn\'t available here. Open the game from claude.ai while signed in.'); return; }
   busy('Reading your puzzle…');
@@ -1616,12 +1631,7 @@ scanInput.onchange = async () => {
     const rows = res && Array.isArray(res.rows) ? res.rows.map(r => String(r).replace(/[^0-9.]/g, '').replace(/\./g, '0')) : [];
     closeOverlay();
     if (rows.length !== 9 || rows.some(r => r.length !== 9)) { toast('I couldn\'t find a sudoku in that photo. Try again with the whole grid flat, in focus and filling the frame.'); return; }
-    const digits = rows.join('').split('').map(Number);
-    if (!entry) startEntry();
-    G.vals = digits.slice(); G.givens = digits.slice(); sel = -1; lock = 0;
-    render();
-    const n = digits.filter(Boolean).length;
-    setHintIdle('Read ' + n + ' clues from your photo. Compare the board with the page, tap any cell to fix a digit, then tap Check & play.');
+    applyScan(rows.join('').split('').map(Number), []);
   } catch (err) {
     closeOverlay();
     if (err && err.code === 'not_granted') toast('Scanning needs your OK to let Claude read the photo.');
