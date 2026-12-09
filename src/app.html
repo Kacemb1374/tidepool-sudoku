@@ -905,6 +905,7 @@ function render() {
     ph += '<button class="key-d' + (cjk ? ' kj' : '') + (on ? ' lock' : '') + (left <= 0 && !entry ? ' done' : '') + '" data-d="' + d + '" aria-label="' + d + (on ? ', selected' : '') + '">' + glyph(d) + (entry ? '' : '<small>' + Math.max(0, left) + '</small>') + '</button>';
   }
   if (dual) ph += '<div class="pad-label">Pencil marks</div>';
+  if (entry) ph += '<div class="pad-label">Pencil marks open after Check &amp; play</div>';
   if (dual) for (let d = 1; d <= 9; d++) {
     const on = lock === d && lockMark;
     ph += '<button class="key-p' + (cjk ? ' kj' : '') + (on ? ' lock' : '') + '" data-p="' + d + '" aria-label="Pencil mark ' + d + (on ? ', selected' : '') + '"><b style="grid-row:' + (Math.floor((d - 1) / 3) + 1) + ';grid-column:' + ((d - 1) % 3 + 1) + '">' + glyph(d) + '</b></button>';
@@ -1734,7 +1735,23 @@ $('#eDone').onclick = () => {
   if (conflicts(G.vals).size) { setHintIdle('Two clues clash (shown in red). Fix them, then check again.'); return; }
   if (n < 17) { setHintIdle('A sudoku needs at least 17 clues to have one solution. You have ' + n + '.'); return; }
   const r = E.solve(G.vals, 2);
-  if (r.count === 0) { setHintIdle('This puzzle has no solution. Check for a typo.'); return; }
+  if (r.count === 0) {
+    // Usually one clue was misread. Find the clues whose removal makes the puzzle solvable and outline them.
+    const one = [], some = [];
+    G.vals.forEach((d, i) => {
+      if (!d) return;
+      const q = G.vals.slice(); q[i] = 0;
+      const c = E.solve(q, 2).count;
+      if (c === 1) one.push(i); else if (c > 1) some.push(i);
+    });
+    const sus = one.length ? one : some.length <= 6 ? some : [];
+    G.scanFlag = sus; sel = -1; render();
+    if (!sus.length) { setHintIdle('This puzzle has no solution, so a clue was probably misread. Compare each square with the page.'); return; }
+    const list = sus.map(i => E.cellName(i) + ' (' + G.vals[i] + ')');
+    setHintIdle('This puzzle has no solution, so a clue was probably misread. ' + (sus.length === 1 ? 'The likely one is ' + list[0] + ', outlined in green' : 'The likely ones are ' + list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] + ', outlined in green') +
+      (one.length ? '. Fixing ' + (sus.length === 1 ? 'it' : 'the wrong one') + ' should give one solution.' : '.') + ' Compare with the page, fix it, then tap Check & play again. Pencil marks open once the game starts.');
+    return;
+  }
   if (r.count > 1) { setHintIdle('This puzzle has more than one solution. Check for a missing clue.'); return; }
   const tier = E.grade(G.vals).tier, lv = Math.min(8, Math.max(0, tier - 1));
   const g = newGameObj({ puzzle: G.vals.join(''), solution: r.solution.join('') }, lv, null);
@@ -1776,7 +1793,7 @@ function applyScan(digits, unsure) {
   G.vals = digits.slice(); G.givens = digits.slice(); G.scanFlag = unsure.slice(); sel = -1; lock = 0;
   render();
   const n = digits.filter(Boolean).length;
-  setHintIdle('Read ' + n + ' clues from your photo.' + (unsure.length ? ' The ' + (unsure.length === 1 ? 'square' : unsure.length + ' squares') + ' outlined in green ' + (unsure.length === 1 ? 'was' : 'were') + ' hard to read: check ' + (unsure.length === 1 ? 'it' : 'them') + ' first.' : '') + ' Compare the board with the page, tap any square to fix a digit, then tap Check & play.');
+  setHintIdle('Read ' + n + ' clues from your photo.' + (unsure.length ? ' The ' + (unsure.length === 1 ? 'square' : unsure.length + ' squares') + ' outlined in green ' + (unsure.length === 1 ? 'was' : 'were') + ' hard to read: check ' + (unsure.length === 1 ? 'it' : 'them') + ' first.' : '') + ' Compare the board with the page, tap any square to fix a digit, then tap Check & play to start the game with pencil marks.');
 }
 scanInput.onchange = async () => {
   const f = scanInput.files && scanInput.files[0];
