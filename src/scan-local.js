@@ -291,7 +291,9 @@
       if (digits[i] && conf[i] >= 70) continue;
       let best = -1, bs = -2;
       for (const j of sure) { let s = 0; const a = feats[i], b = feats[j]; for (let q = 0; q < 400; q++) s += a[q] * b[q]; if (s > bs) { bs = s; best = j; } }
-      if (best >= 0 && bs > 0.6 && (!digits[i] || conf[i] < 45 || bs > 0.85)) digits[i] = digits[best];
+      // A mark the reader found no digit in is often a smudge or pencil note: only call it a digit when it
+      // looks very much like a clear one, so the scan doesn't invent clues in empty squares.
+      if (best >= 0 && (digits[i] ? bs > 0.6 && (conf[i] < 45 || bs > 0.85) : bs > 0.8)) digits[i] = digits[best];
       unsure.add(i);
     }
     // A clear read that looks just like a different digit elsewhere gets flagged for a check.

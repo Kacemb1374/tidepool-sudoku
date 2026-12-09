@@ -347,7 +347,7 @@ table.stats tr:last-child td{border-bottom:0}
       <button class="pill" data-go="stats">Statistics</button>
       <button class="pill" data-go="settings">Settings</button>
     </div>
-    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version 20261209-022545</div>
+    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version 20261209-023329</div>
   </div>
 </section>
 
@@ -2734,20 +2734,9 @@ $('#eDone').onclick = () => {
   if (n < 17) { setHintIdle('A sudoku needs at least 17 clues to have one solution. You have ' + n + '.'); return; }
   const r = E.solve(G.vals, 2);
   if (r.count === 0) {
-    // Usually one clue was misread. Find the clues whose removal makes the puzzle solvable and outline them.
-    const one = [], some = [];
-    G.vals.forEach((d, i) => {
-      if (!d) return;
-      const q = G.vals.slice(); q[i] = 0;
-      const c = E.solve(q, 2).count;
-      if (c === 1) one.push(i); else if (c > 1) some.push(i);
-    });
-    const sus = one.length ? one : some.length <= 6 ? some : [];
-    G.scanFlag = sus; sel = -1; render();
-    if (!sus.length) { setHintIdle('This puzzle has no solution, so a clue was probably misread. Compare each square with the page.'); return; }
-    const list = sus.map(i => E.cellName(i) + ' (' + G.vals[i] + ')');
-    setHintIdle('This puzzle has no solution, so a clue was probably misread. ' + (sus.length === 1 ? 'The likely one is ' + list[0] + ', outlined in green' : 'The likely ones are ' + list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] + ', outlined in green') +
-      (one.length ? '. Fixing ' + (sus.length === 1 ? 'it' : 'the wrong one') + ' should give one solution.' : '.') + ' Compare with the page, fix it, then tap Check & play again. Pencil marks open once the game starts.');
+    const m = suspectClues(G.vals);
+    G.scanFlag = m.sus; sel = -1; render();
+    setHintIdle(m.msg + ' Compare with the page, fix it, then tap Check & play again. Pencil marks open once the game starts.');
     return;
   }
   if (r.count > 1) { setHintIdle('This puzzle has more than one solution. Check for a missing clue.'); return; }
@@ -2759,6 +2748,23 @@ $('#eDone').onclick = () => {
   beginGame(g);
   setHintIdle('Checked: one solution, graded ' + LEVELS[lv].name + '. Use Hint for help or More › Show the solution to solve it.');
 };
+
+// A puzzle with no solution usually has one misread clue. Find the clues whose removal makes it solvable.
+function suspectClues(vals) {
+  const one = [], some = [];
+  vals.forEach((d, i) => {
+    if (!d) return;
+    const q = vals.slice(); q[i] = 0;
+    const c = E.solve(q, 2).count;
+    if (c === 1) one.push(i); else if (c > 1) some.push(i);
+  });
+  const sus = one.length ? one : some.length <= 6 ? some : [];
+  if (!sus.length) return { sus, msg: 'This puzzle has no solution, so a clue was probably misread. Compare each square with the page.' };
+  const list = sus.map(i => E.cellName(i) + ' (' + vals[i] + ')');
+  return { sus, msg: 'This puzzle has no solution, so a clue was probably misread or added from an empty square. ' +
+    (sus.length === 1 ? 'The likely one is ' + list[0] + ', outlined in green' : 'The likely ones are ' + list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] + ', outlined in green') +
+    (one.length ? '. Fixing or removing ' + (sus.length === 1 ? 'it' : 'the wrong one') + ' should give one solution.' : '.') };
+}
 
 /* ---------- scan a puzzle from a photo (read by Claude) ---------- */
 const scanInput = document.createElement('input');
@@ -2789,8 +2795,16 @@ function shrinkImage(file) {
 function applyScan(digits, unsure) {
   if (!entry) startEntry();
   G.vals = digits.slice(); G.givens = digits.slice(); G.scanFlag = unsure.slice(); sel = -1; lock = 0;
-  render();
   const n = digits.filter(Boolean).length;
+  // Check the scan right away: if it can't be solved, point at the clues that are most likely wrong.
+  if (n >= 17 && !conflicts(digits).size && E.solve(digits, 2).count === 0) {
+    const m = suspectClues(digits);
+    G.scanFlag = [...new Set(m.sus.concat(unsure))];
+    render();
+    setHintIdle('Read ' + n + ' clues from your photo. ' + m.msg + ' Compare with the page, fix it, then tap Check & play to start the game with pencil marks.');
+    return;
+  }
+  render();
   setHintIdle('Read ' + n + ' clues from your photo.' + (unsure.length ? ' The ' + (unsure.length === 1 ? 'square' : unsure.length + ' squares') + ' outlined in green ' + (unsure.length === 1 ? 'was' : 'were') + ' hard to read: check ' + (unsure.length === 1 ? 'it' : 'them') + ' first.' : '') + ' Compare the board with the page, tap any square to fix a digit, then tap Check & play to start the game with pencil marks.');
 }
 scanInput.onchange = async () => {
@@ -3438,7 +3452,9 @@ setTimeout(refillPool, 1200);
       if (digits[i] && conf[i] >= 70) continue;
       let best = -1, bs = -2;
       for (const j of sure) { let s = 0; const a = feats[i], b = feats[j]; for (let q = 0; q < 400; q++) s += a[q] * b[q]; if (s > bs) { bs = s; best = j; } }
-      if (best >= 0 && bs > 0.6 && (!digits[i] || conf[i] < 45 || bs > 0.85)) digits[i] = digits[best];
+      // A mark the reader found no digit in is often a smudge or pencil note: only call it a digit when it
+      // looks very much like a clear one, so the scan doesn't invent clues in empty squares.
+      if (best >= 0 && (digits[i] ? bs > 0.6 && (conf[i] < 45 || bs > 0.85) : bs > 0.8)) digits[i] = digits[best];
       unsure.add(i);
     }
     // A clear read that looks just like a different digit elsewhere gets flagged for a check.
