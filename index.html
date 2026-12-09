@@ -347,7 +347,7 @@ table.stats tr:last-child td{border-bottom:0}
       <button class="pill" data-go="stats">Statistics</button>
       <button class="pill" data-go="settings">Settings</button>
     </div>
-    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version 20261209-031902</div>
+    <div style="text-align:center;font-size:11px;opacity:.55;padding-bottom:6px">version 20261209-032045</div>
   </div>
 </section>
 
@@ -2335,10 +2335,10 @@ function showWalk() {
   h.className = 'hint urw';
   h.innerHTML = '<p id="hText"><span class="urstep">Step ' + (pos + 1) + ' of ' + pages.length + ' · ' + esc(pg.title) + '</span><br>' +
     (s.id ? '<button class="htech" id="hLearn">' + esc(s.name) + '</button><br>' : '<b>' + esc(s.name) + '</b><br>') + head + pg.text + '</p><div class="hbtns">' +
-    (pos < pages.length - 1 ? '<button class="go" id="uCont">Continue</button>' : (s.elim || s.place ? '<button class="go" id="uApply">Apply</button>' : '')) +
+    (pos < pages.length - 1 ? '<button class="go" id="uCont">Continue</button>' : ((s.elim && s.elim.length) || s.place ? '<button class="go" id="uApply">Apply</button>' : '')) +
     (n > 1 ? '<button id="uNext">Next one</button>' : '') + '<button id="uDone">Done</button></div>';
   if ($('#hLearn')) $('#hLearn').onclick = e => { e.stopPropagation(); openLearn(s.id); };
-  if ($('#uCont')) $('#uCont').onclick = () => { if (pos === pages.length - 2) penalize(hintCost(s)); H.pos = pos + 1; showWalk(); };
+  if ($('#uCont')) $('#uCont').onclick = () => { if (pos === pages.length - 2 && !s.noRemoval) penalize(hintCost(s)); H.pos = pos + 1; showWalk(); };
   if ($('#uApply')) $('#uApply').onclick = () => { G.hints++; hintState = { step: s, stage: 3 }; applyHint(); };
   if ($('#uNext')) $('#uNext').onclick = () => { H.idx = (H.idx + 1) % n; H.pos = 0; showWalk(); };
   $('#uDone').onclick = () => clearHint();
@@ -2371,56 +2371,75 @@ function showUR() {
   const all = list.length;
   if (!S.settings.nomarks) list = list.filter(s => ((s.rect && s.rect.cs) || []).concat(s.cells || []).every(i => G.vals[i] || G.marks[i]));
   if (!list.length && all) { hintState = null; setHintIdle('<b>No Unique Rectangle in your pencil marks yet.</b> ' + (all > 1 ? 'There are ' + all + ' rectangles' : 'There is one rectangle') + ' in cells you haven\'t pencilled in. Pencil in those cells and press Show UR again.'); render(); return; }
-  if (!list.length) { hintState = null; setHintIdle('<b>No Unique Rectangle right now.</b> ' + urNoneWhy(G.vals, hintCands())); render(); return; }
-  startWalk(list, urPages, (n, k) => (n > 1 ? 'There are ' + n + ' Unique Rectangles you can use. This is number ' + (k + 1) + ': ' : 'There is one Unique Rectangle you can use: '));
+  // Also frame the rectangles that give no removal, after the useful ones, and explain why.
+  const skip = new Set(list.map(s => s.rect.cs.join(',') + '|' + s.digits.join('')));
+  const none = urNoRemoval(G.vals, hintCands(), skip), use = list.length;
+  if (!use && !none.length) { hintState = null; setHintIdle('<b>No Unique Rectangle right now.</b> There\'s no rectangle in your pencil marks with a corner holding only two digits. Try again after a few more moves.'); render(); return; }
+  startWalk(list.concat(none), s => (s.noRemoval ? urNonePages(s) : urPages(s)), (n, k) => {
+    const s = hintState.list[k], where = n > 1 ? ' This is number ' + (k + 1) + ' of ' + n + '. ' : ' ';
+    const head = use ? (use > 1 ? 'There are ' + use + ' Unique Rectangles you can use' : 'There is one Unique Rectangle you can use') : 'No rectangle gives a removal right now';
+    return head + (none.length ? (use ? ', plus ' : '. Here ' + (none.length > 1 ? 'are ' : 'is ')) + none.length + (none.length > 1 ? ' rectangles that give' : ' rectangle that gives') + ' no removal yet, and why.' : '.') + where;
+  });
 }
-// When Show UR finds nothing to remove, explain the rectangles that are there and why each one gives no removal yet.
-function urNoneWhy(v, c) {
+// Rectangles in the player's marks that give no removal yet. KB wants these framed and explained too, not skipped.
+// Each one becomes a walk-through item like a real UR, with the reason nothing comes off (and what would change that).
+function urNoRemoval(v, c, skip) {
   const { UNITS, UNIT_OF, ROWOF, COLOF, BOXOF, BIT, POP, DIGS } = E, cn = E.cellName;
   const lst = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
   const un = u => (u < 9 ? 'row ' + (u + 1) : u < 18 ? 'column ' + (u - 8) : 'block ' + (u - 17));
   const shared = (i, j) => UNIT_OF[i].filter(u => UNIT_OF[j].includes(u));
-  const found = [];
+  const out = [];
   for (let r1 = 0; r1 < 9; r1++) for (let r2 = r1 + 1; r2 < 9; r2++) for (let c1 = 0; c1 < 9; c1++) for (let c2 = c1 + 1; c2 < 9; c2++) {
     const cs = [r1 * 9 + c1, r1 * 9 + c2, r2 * 9 + c1, r2 * 9 + c2];
     if (cs.some(i => v[i] || !c[i] || (!S.settings.nomarks && !G.marks[i]))) continue;
     if (new Set(cs.map(i => BOXOF[i])).size !== 2) continue;
     const common = c[cs[0]] & c[cs[1]] & c[cs[2]] & c[cs[3]];
     for (const a of DIGS[common]) for (const b of DIGS[common]) {
-      if (b <= a) continue;
+      if (b <= a || skip.has(cs.join(',') + '|' + a + b)) continue;
       const ab = BIT(a) | BIT(b), floor = cs.filter(i => c[i] === ab), roof = cs.filter(i => c[i] !== ab);
-      if (!floor.length) continue;   // without a corner holding only the pair, there's nothing to work with yet
+      if (!floor.length) continue;   // without a corner holding only the pair, no UR type can start
       const extras = i => lst(DIGS[c[i] & ~ab]);
-      let why = '';
+      const parts = [], blockers = new Set();
       if (floor.length === 2 && shared(floor[0], floor[1]).length) {
         const [p, q] = roof, units = shared(p, q);
-        const parts = [cn(p) + ' also has ' + extras(p) + ', and ' + cn(q) + ' also has ' + extras(q) + '.'];
-        parts.push((c[p] & ~ab) === (c[q] & ~ab) && POP[c[p] & ~ab] === 1 ? 'They share one extra digit (type 2), but no other cell that sees both of them has it to remove.' : 'Type 2 needs both to have the same single extra digit, and they don\'t.');
+        parts.push(listOf([cn(floor[0]), cn(floor[1])]) + ' hold only ' + a + ' and ' + b + '. ' + cn(p) + ' also has ' + extras(p) + ', and ' + cn(q) + ' also has ' + extras(q) + '.');
+        parts.push('Type 1 needs three corners with only ' + a + ' and ' + b + '. There are two.');
+        parts.push((c[p] & ~ab) === (c[q] & ~ab) && POP[c[p] & ~ab] === 1 ? 'Type 2: both have the same one extra digit, but no other cell that sees both of them has it to remove.' : 'Type 2 needs both to have the same one extra digit, and they don\'t.');
         const t4 = [];
         for (const u of units) for (const d of [a, b]) {
           const others = UNITS[u].filter(i => !v[i] && i !== p && i !== q && (c[i] & BIT(d)));
-          if (others.length) t4.push(d + ' can also go in ' + lst(others.slice(0, 3).map(cn)) + (others.length > 3 ? ' and more' : '') + ' in ' + un(u));
-          else t4.push(d + ' is locked into ' + cn(p) + ' and ' + cn(q) + ' in ' + un(u) + ', but the other pair digit has nothing to remove there');
+          others.forEach(i => blockers.add(i));
+          t4.push(others.length ? 'in ' + un(u) + ', ' + d + ' can also go in ' + lst(others.map(cn)) : 'in ' + un(u) + ', ' + d + ' is only in these two cells, but they have no ' + (d === a ? b : a) + ' to remove');
         }
-        parts.push('Type 4 needs ' + a + ' or ' + b + ' to have no other place in a row, column or block the two cells share: ' + t4.join('; ') + '.');
-        parts.push('Type 3 needs the extras (' + lst(DIGS[(c[p] | c[q]) & ~ab]) + ') to form a naked set with other cells in ' + lst(units.map(un)) + ', and none does.');
-        why = parts.join(' ');
+        parts.push('Type 4 needs ' + a + ' or ' + b + ' to fit nowhere else in a ' + (units.length > 1 ? 'row, column or block' : un(units[0]).split(' ')[0]) + ' that ' + cn(p) + ' and ' + cn(q) + ' share. But ' + t4.join('; ') + ' (outlined).');
+        parts.push('Type 3 needs the extras (' + lst(DIGS[(c[p] | c[q]) & ~ab]) + ') to form a naked set with other cells in ' + lst(units.map(un)) + ', and none do.');
+        parts.push('Keep an eye on it: once ' + a + ' or ' + b + ' is gone from the outlined cells of one of those houses, type 4 can work.');
       } else if (floor.length === 2) {
-        why = 'The two corners with only ' + a + ' and ' + b + ' are diagonal. Type 6 needs ' + a + ' or ' + b + ' to appear only in the rectangle\'s corners in both its rows or both its columns, and that isn\'t the case yet.';
-      } else if (floor.length === 1) {
+        parts.push(listOf([cn(floor[0]), cn(floor[1])]) + ' hold only ' + a + ' and ' + b + ', but they sit on a diagonal. Type 6 needs ' + a + ' or ' + b + ' to appear only in the rectangle\'s corners in both its rows or both its columns, and that isn\'t the case yet.');
+      } else {
         const f = floor[0], x = cs.find(i => ROWOF[i] !== ROWOF[f] && COLOF[i] !== COLOF[f]);
         const cnt = (u, d) => UNITS[u].filter(i => !v[i] && (c[i] & BIT(d))).length;
-        why = 'Only ' + cn(f) + ' holds just ' + a + ' and ' + b + ', and type 1 needs three such corners. As a hidden rectangle, the opposite corner ' + cn(x) + ' would need ' + a + ' or ' + b + ' to appear only twice in both its row and its column: in row ' + (ROWOF[x] + 1) + ', ' + a + ' has ' + cnt(ROWOF[x], a) + ' spots and ' + b + ' has ' + cnt(ROWOF[x], b) + '; in column ' + (COLOF[x] + 1) + ', ' + a + ' has ' + cnt(9 + COLOF[x], a) + ' and ' + b + ' has ' + cnt(9 + COLOF[x], b) + '.';
-      } else continue;
-      found.push({ n: floor.length, html: '<br><br><b>' + a + '/' + b + ' rectangle at ' + lst(cs.map(cn)) + ':</b> ' + why });
+        parts.push('Only ' + cn(f) + ' holds just ' + a + ' and ' + b + '. Type 1 needs three corners like that, and types 2 to 6 need two.');
+        parts.push('As a hidden rectangle (type 7), the opposite corner ' + cn(x) + ' would need ' + a + ' or ' + b + ' to have only two spots in both its row and its column. In row ' + (ROWOF[x] + 1) + ', ' + a + ' has ' + cnt(ROWOF[x], a) + ' spots and ' + b + ' has ' + cnt(ROWOF[x], b) + '. In column ' + (COLOF[x] + 1) + ', ' + a + ' has ' + cnt(9 + COLOF[x], a) + ' and ' + b + ' has ' + cnt(9 + COLOF[x], b) + '.');
+      }
+      out.push({ noRemoval: true, n: floor.length, name: 'Rectangle with no removal yet', rect: { cs }, digits: [a, b], cells: cs, elim: [], tier: 6, unit: null,
+        witness: [...blockers], why: parts.join(' '), intro: urIntroText(cs, a, b) });
     }
   }
-  if (!found.length) return 'None of the rectangles on the board gives a removal yet. Try again after a few more moves.';
-  // The rectangles with two pair-only corners are the ones that look most promising, so explain those first.
-  found.sort((x, y) => y.n - x.n);
-  const two = found.filter(f => f.n >= 2), show = (two.length ? two : found).slice(0, 3), rest = found.length - show.length;
-  return 'I see ' + (found.length === 1 ? 'one rectangle' : found.length + ' rectangles') + ' in your pencil marks, but none removes anything yet.' + show.map(f => f.html).join('') +
-    (rest > 0 ? '<br><br>The other ' + (rest === 1 ? 'one has' : rest + ' have') + ' only one corner with just the pair, and no hidden rectangle.' : '') + '<br><br>A rectangle only helps when one of the UR types applies. Try again after a few more moves.';
+  // The rectangles with two pair-only corners are the most promising, so they come first.
+  return out.sort((x, y) => y.n - x.n);
+}
+function listOf(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+function urIntroText(cs, a, b) {
+  return listOf(cs.map(E.cellName)) + ' form a rectangle across two blocks, and all four could be ' + a + ' or ' + b + '. If every corner ended up as only ' + a + ' or ' + b + ', the two digits could swap places and the puzzle would have two solutions. A proper sudoku has just one, so that "deadly pattern" can\'t happen.';
+}
+function urNonePages(s) {
+  const corners = { cells: s.rect.cs, digits: s.digits, tier: 6, unit: null };
+  return [
+    { title: 'Found', view: corners, text: 'A rectangle on ' + s.digits.join(' and ') + ', with corners ' + s.rect.cs.map(E.cellName).join(', ') + '. It gives no removal yet.' },
+    { title: UR_STAGES[1], view: corners, text: esc(s.intro) },
+    { title: 'Why nothing comes off', view: Object.assign({}, corners, { witness: s.witness }), text: esc(s.why) }
+  ];
 }
 // Finned and sashimi fish, explained case by case
 function fishPages(s) {
