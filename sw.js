@@ -1,5 +1,5 @@
 // Tidepool Sudoku offline cache. VERSION changes with every build, so a new build replaces the old cache.
-const VERSION = 'tp-20261208-162129';
+const VERSION = 'tp-20261209-022545';
 const VENDOR = 'vendor-tesseract-5.1.1';   // the photo reader; kept across builds
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
