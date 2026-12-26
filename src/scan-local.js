@@ -183,13 +183,14 @@
     return new Promise(resolve => {
       const wrap = document.createElement('div');
       wrap.style.cssText = 'position:fixed;inset:0;z-index:300;background:#0b171c;display:flex;flex-direction:column;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 10px calc(12px + env(safe-area-inset-bottom,0px));box-sizing:border-box;font-family:-apple-system,sans-serif;color:#fff';
-      wrap.innerHTML = '<div style="font-size:15px;text-align:center;line-height:1.35;max-width:440px">The four dots should sit on the outside corners of the sudoku grid. Drag any that don\'t.</div>' +
-        '<div style="flex:1;min-height:0;width:100%;display:grid;place-items:center"><canvas style="touch-action:none;border-radius:6px"></canvas></div>' +
+      wrap.innerHTML = '<div style="font-size:15px;text-align:center;line-height:1.35;max-width:440px">The four dots should sit on the outside corners of the sudoku grid. If one is off, touch near it and slide your finger.</div>' +
+        '<div style="flex:1;min-height:0;width:100%;display:grid;place-items:center;touch-action:none;-webkit-user-select:none;user-select:none"><canvas style="touch-action:none;border-radius:6px"></canvas></div>' +
         '<div style="display:flex;gap:10px;width:100%;max-width:440px"><button data-a="no" style="flex:1;padding:13px;border-radius:12px;border:1px solid #2a434b;background:#152a32;color:#fff;font-size:16px;font-weight:700">Cancel</button>' +
         '<button data-a="go" style="flex:2;padding:13px;border-radius:12px;border:0;background:#4cc3d0;color:#04262c;font-size:16px;font-weight:700">Read puzzle</button></div>';
       document.body.appendChild(wrap);
+      window.scrollTo(0, 0);   // the camera can leave the page shifted
       const cv = wrap.querySelector('canvas'), box = cv.parentNode, ctx = cv.getContext('2d');
-      const area = box.getBoundingClientRect(), k = Math.min(area.width / c.width, area.height / c.height), dpr = window.devicePixelRatio || 1;
+      const area = box.getBoundingClientRect(), k = Math.min((area.width - 40) / c.width, area.height / c.height), dpr = window.devicePixelRatio || 1;
       const cw = Math.floor(c.width * k), ch = Math.floor(c.height * k);
       cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; cv.width = cw * dpr; cv.height = ch * dpr;
       const pts = corners.map(([x, y]) => [x * k, y * k]);
@@ -210,22 +211,27 @@
           ctx.strokeStyle = '#ff5b5b'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(mx - 10, my); ctx.lineTo(mx + 10, my); ctx.moveTo(mx, my - 10); ctx.lineTo(mx, my + 10); ctx.stroke();
         }
       }
-      const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-      cv.addEventListener('pointerdown', e => {
-        const [x, y] = pos(e); let bi = -1, bd = 48 * 48;
-        pts.forEach(([px, py], i) => { const d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; bi = i; } });
-        if (bi < 0) return;
-        drag = bi; grab = [pts[bi][0] - x, pts[bi][1] - y]; cv.setPointerCapture(e.pointerId); draw(); e.preventDefault();
-      });
-      cv.addEventListener('pointermove', e => {
-        if (drag < 0) return;
-        const [x, y] = pos(e);
-        pts[drag] = [Math.max(0, Math.min(cw, x + grab[0])), Math.max(0, Math.min(ch, y + grab[1]))]; draw(); e.preventDefault();
-      });
+      // Touch anywhere on the picture area: the nearest dot moves along with the finger. It doesn't have to start on the dot,
+      // because the finger hides it, and an iPhone can report touches a little off after the camera closes.
+      const start = (x, y) => {
+        const r = cv.getBoundingClientRect(), tx = x - r.left, ty = y - r.top; let bd = Infinity;
+        pts.forEach(([px, py], i) => { const d = (px - tx) ** 2 + (py - ty) ** 2; if (d < bd) { bd = d; drag = i; } });
+        grab = [pts[drag][0] - x, pts[drag][1] - y]; draw();
+      };
+      const move = (x, y) => { if (drag < 0) return; pts[drag] = [Math.max(0, Math.min(cw, x + grab[0])), Math.max(0, Math.min(ch, y + grab[1]))]; draw(); };
       const up = () => { drag = -1; draw(); };
-      cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      if ('ontouchstart' in window) {
+        const on = (ev, f) => box.addEventListener(ev, e => { e.preventDefault(); f(e.touches[0]); }, { passive: false });
+        on('touchstart', t => { if (drag < 0) start(t.clientX, t.clientY); }); on('touchmove', t => move(t.clientX, t.clientY));
+        on('touchend', up); on('touchcancel', up);
+      }
+      box.addEventListener('mousedown', e => { start(e.clientX, e.clientY); e.preventDefault(); });
+      const mm = e => move(e.clientX, e.clientY);
+      window.addEventListener('mousemove', mm); window.addEventListener('mouseup', up);
+      const done = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); };
       wrap.addEventListener('click', e => {
         const a = e.target.dataset && e.target.dataset.a; if (!a) return;
+        done();
         if (a !== 'go') { wrap.remove(); resolve(null); return; }
         e.target.textContent = 'Reading…'; wrap.style.pointerEvents = 'none';
         // Let the button repaint before the reading starts. The caller removes this screen when it is done.
@@ -392,9 +398,70 @@
   }
   function readGrid(g) { return decide(cutCells(g).map(readCell)); }
 
+  /* ---------- where the picture comes from ---------- */
+  const BTN = 'padding:14px;border-radius:12px;font-size:16px;font-weight:700;border:1px solid #2a434b;background:#152a32;color:#fff;';
+  const GO = BTN + 'border:0;background:#4cc3d0;color:#04262c;';
+  function screenDiv(html) {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;inset:0;z-index:300;background:#0b171c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;box-sizing:border-box;padding:calc(12px + env(safe-area-inset-top,0px)) 14px calc(14px + env(safe-area-inset-bottom,0px));font-family:-apple-system,sans-serif';
+    d.innerHTML = html; document.body.appendChild(d); return d;
+  }
+  // The game's own camera. Going out to the iPhone's camera and back can leave a Home Screen app not responding to touches.
+  // Gives a canvas, or null if the player cancels.
+  const hasCamera = () => window.top === window && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  async function camera() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 2560 }, height: { ideal: 1920 } } });
+    const stop = () => stream.getTracks().forEach(t => t.stop());
+    const d = screenDiv('<div style="font-size:15px;text-align:center">Fit the whole grid in the picture, flat and in focus.</div>' +
+      '<video playsinline muted autoplay style="flex:1;min-height:0;width:100%;object-fit:contain;border-radius:6px"></video>' +
+      '<div style="display:flex;gap:10px;width:100%;max-width:440px"><button data-a="no" style="flex:1;' + BTN + '">Cancel</button><button data-a="snap" style="flex:2;' + GO + '">Take photo</button></div>');
+    const v = d.querySelector('video');
+    v.srcObject = stream; v.play().catch(() => {});
+    return new Promise(resolve => {
+      const end = r => { document.removeEventListener('visibilitychange', hid); stop(); v.srcObject = null; d.remove(); resolve(r); };
+      const hid = () => { if (document.hidden) end(null); };   // never keep the camera on in the background
+      document.addEventListener('visibilitychange', hid);
+      d.addEventListener('click', e => {
+        const a = e.target.dataset && e.target.dataset.a;
+        if (a === 'no') end(null);
+        if (a !== 'snap' || !v.videoWidth) return;
+        const c = document.createElement('canvas'), k = Math.min(1, 2000 / Math.max(v.videoWidth, v.videoHeight));
+        c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        end(c);
+      });
+    });
+  }
+  // Ask: camera or picture? pickFile must run inside the tap, or Safari won't open the picker.
+  function choose(onCanvas, pickFile) {
+    if (!hasCamera()) { pickFile(); return; }
+    const d = screenDiv('<div data-t style="font-size:18px;font-weight:700;text-align:center;max-width:340px;line-height:1.35">Scan a puzzle</div>' +
+      '<button data-a="cam" style="width:100%;max-width:340px;' + GO + '">Take a photo</button><button data-a="pic" style="width:100%;max-width:340px;' + BTN + '">Choose a picture</button><button data-a="no" style="width:100%;max-width:340px;' + BTN + '">Cancel</button>');
+    d.addEventListener('click', async e => {
+      const a = e.target.dataset && e.target.dataset.a;
+      if (a === 'no') d.remove();
+      if (a === 'pic') { d.remove(); pickFile(); }
+      if (a === 'cam') {
+        e.target.disabled = true;
+        try { const c = await camera(); d.remove(); if (c) onCanvas(c); } catch (err) {
+          e.target.disabled = false;
+          d.querySelector('[data-t]').textContent = err && err.name === 'NotAllowedError' ? 'The camera isn\'t allowed for this game. Take the picture with your Camera app, then tap Choose a picture.' : 'The camera didn\'t start. Take the picture with your Camera app, then tap Choose a picture.';
+        }
+      }
+    });
+  }
+  // After the photo picker closes, wait until the page is really back before drawing the next screen.
+  async function settle() {
+    for (let i = 0; i < 20 && (document.hidden || !document.hasFocus()); i++) await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 300));
+    window.scrollTo(0, 0);
+  }
+
   /* ---------- the whole scan ---------- */
-  async function read(file) {
-    const img = await loadImage(file), c = toCanvas(img, 2000);
+  // src is a picture file, or a canvas from the game's own camera.
+  async function read(src) {
+    let c = src;
+    if (!(src instanceof HTMLCanvasElement)) { await settle(); c = toCanvas(await loadImage(src), 2000); }
     const picked = await adjustCorners(c, findCorners(c).corners);
     if (!picked) return null;
     let r; try { r = readGrid(warp(c, picked.corners)); } finally { picked.close(); }
@@ -404,5 +471,5 @@
     }
     return r;
   }
-  window.TPScan = { read, _findCorners: findCorners, _warp: warp, _readGrid: readGrid, _toCanvas: toCanvas, _loadImage: loadImage, _cutCells: cutCells, _readCell: readCell };
+  window.TPScan = { read, choose, _findCorners: findCorners, _warp: warp, _readGrid: readGrid, _toCanvas: toCanvas, _loadImage: loadImage, _cutCells: cutCells, _readCell: readCell };
 })();

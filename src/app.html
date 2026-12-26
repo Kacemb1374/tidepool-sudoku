@@ -1852,7 +1852,15 @@ function getSampler() {
 // The installed app has no Claude, so it always reads photos on the device. In Claude, the player chooses in Settings.
 const inClaude = () => !!(window.claude && typeof window.claude.use === 'function');
 const scanHere = () => !inClaude() || !!S.settings.scanlocal;
-function startScan() { scanInput.value = ''; scanInput.click(); }
+function startScan() {
+  const pick = () => { scanInput.value = ''; scanInput.click(); };
+  if (scanHere()) window.TPScan.choose(readHere, pick); else pick();
+}
+async function readHere(src) {
+  let r = null;
+  try { r = await window.TPScan.read(src); } catch (e) { toast((e && e.userMsg) || 'Couldn\'t read that photo. Try again with the whole grid flat and in focus.'); return; }
+  if (r) applyScan(r.digits, r.unsure, r.fixed);
+}
 function shrinkImage(file) {
   return new Promise((ok, no) => {
     const img = new Image(), url = URL.createObjectURL(file);
@@ -1885,12 +1893,7 @@ function applyScan(digits, unsure, fixed) {
 scanInput.onchange = async () => {
   const f = scanInput.files && scanInput.files[0];
   if (!f) return;
-  if (scanHere()) {
-    let r = null;
-    try { r = await window.TPScan.read(f); } catch (e) { toast((e && e.userMsg) || 'Couldn\'t read that photo. Try again with the whole grid flat and in focus.'); return; }
-    if (r) applyScan(r.digits, r.unsure, r.fixed);
-    return;
-  }
+  if (scanHere()) { readHere(f); return; }
   const sample = await getSampler();
   if (!sample) { toast('Claude can\'t read photos here right now. Turn on "Read photos on this device" in Settings to scan without it.'); return; }
   busy('Reading your puzzle…');
