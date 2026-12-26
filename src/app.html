@@ -436,6 +436,9 @@ table.stats tr:last-child td{border-bottom:0}
 /*__ENGINE__*/
 </script>
 <script>
+/*__SCAN__*/
+</script>
+<script>
 (function(){
 'use strict';
 const E = ENGINE();
@@ -449,7 +452,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('tp.' + k, JSON.stringify(v)); } catch (e) {} }
 };
 const DEFAULTS = { skin: 'auto', digits: 'standard', sound: false, wake: false, dim: false, highlight: true, peers: true, blink: true,
-  timer: 'always', mistakes: 'incorrect', pencil: 'erase', hints: 'on', pad: 'dual', describe: true, penalty: true, input: 'hybrid', solvable: false, marksize: 'small', bg: 'waves', urbtn: true, checkmarks: true, autofill: false, nomarks: false, shuffle: false, style: 'classic' };
+  timer: 'always', mistakes: 'incorrect', pencil: 'erase', hints: 'on', pad: 'dual', describe: true, penalty: true, input: 'hybrid', solvable: false, marksize: 'small', bg: 'waves', urbtn: true, checkmarks: true, autofill: false, nomarks: false, shuffle: false, style: 'classic', scan: true, scanlocal: false };
 const S = {
   settings: Object.assign({}, DEFAULTS, store.get('settings', {})),
   stats: store.get('stats', {}),
@@ -578,7 +581,7 @@ function renderMenu() {
   if (c) h += '<button class="mbtn primary" id="mCont">Continue <small>' + esc(c.levelName) + ' · ' + fmt(c.time) + '</small></button>';
   h += '<button class="mbtn" data-go="daily">Today\'s puzzles <small>' + done + ' of ' + DAILY_LEVELS.length + ' done</small></button>';
   h += '<button class="mbtn" data-go="levels">New game <small>9 levels</small></button>';
-  h += '<button class="mbtn" id="mScan">Scan a puzzle <small>camera or photo</small></button>';
+  if (S.settings.scan) h += '<button class="mbtn" id="mScan">Scan a puzzle <small>' + (scanHere() ? 'works offline' : 'camera or photo') + '</small></button>';
   h += '<button class="mbtn" id="mEnter">Enter a puzzle <small>type it in</small></button>';
   const last = S.settings.lastLevel == null ? 3 : S.settings.lastLevel;
   h += '<button class="mbtn" id="mAgain">Another ' + LEVELS[last].name + '</button>';
@@ -591,7 +594,7 @@ function renderMenu() {
   $('#mAgain').onclick = () => startNew(last);
   $('#mWild').onclick = () => startNew(1 + Math.floor(Math.random() * 7));
   $('#mEnter').onclick = startEntry;
-  $('#mScan').onclick = startScan;
+  if ($('#mScan')) $('#mScan').onclick = startScan;
 }
 
 function renderLevels() {
@@ -1791,9 +1794,9 @@ function startEntry() {
   G = { id: 'entry', level: 3, levelName: 'Your puzzle', givens: new Array(81).fill(0), sol: new Array(81).fill(0), vals: new Array(81).fill(0), marks: new Array(81).fill(0),
     time: 0, hints: 0, mistakes: 0, done: false, custom: true, created: Date.now(), undo: [], redo: [] };
   entry = true; sel = 0; lock = 0; notes = false; hintState = null;
-  $('#entrybar').hidden = false; $('#tools').hidden = true;
+  $('#entrybar').hidden = false; $('#tools').hidden = true; $('#eScan').hidden = !S.settings.scan;
   show('game');
-  setHintIdle('Tap a cell and type the clue. Tap a digit first to place it in many cells. Tap a clue again to remove it. Or tap Scan photo to read it from a picture.');
+  setHintIdle('Tap a cell and type the clue. Tap a digit first to place it in many cells. Tap a clue again to remove it.' + (S.settings.scan ? ' Or tap Scan photo to read it from a picture.' : ''));
   render();
 }
 $('#eClear').onclick = () => { G.vals.fill(0); G.givens.fill(0); render(); };
@@ -1835,7 +1838,7 @@ function suspectClues(vals) {
     (one.length ? '. Fixing or removing ' + (sus.length === 1 ? 'it' : 'the wrong one') + ' should give one solution.' : '.') };
 }
 
-/* ---------- scan a puzzle from a photo (read by Claude) ---------- */
+/* ---------- scan a puzzle from a photo (read on the device by scan-local.js, or by Claude) ---------- */
 const scanInput = document.createElement('input');
 scanInput.type = 'file'; scanInput.accept = 'image/*'; scanInput.style.display = 'none';
 document.body.appendChild(scanInput);
@@ -1846,6 +1849,9 @@ function getSampler() {
   samplerP = window.claude.use('sample').catch(() => null);
   return samplerP;
 }
+// The installed app has no Claude, so it always reads photos on the device. In Claude, the player chooses in Settings.
+const inClaude = () => !!(window.claude && typeof window.claude.use === 'function');
+const scanHere = () => !inClaude() || !!S.settings.scanlocal;
 function startScan() { scanInput.value = ''; scanInput.click(); }
 function shrinkImage(file) {
   return new Promise((ok, no) => {
@@ -1861,7 +1867,7 @@ function shrinkImage(file) {
     img.src = url;
   });
 }
-function applyScan(digits, unsure) {
+function applyScan(digits, unsure, fixed) {
   if (!entry) startEntry();
   G.vals = digits.slice(); G.givens = digits.slice(); G.scanFlag = unsure.slice(); sel = -1; lock = 0;
   const n = digits.filter(Boolean).length;
@@ -1874,20 +1880,19 @@ function applyScan(digits, unsure) {
     return;
   }
   render();
-  setHintIdle('Read ' + n + ' clues from your photo.' + (unsure.length ? ' The ' + (unsure.length === 1 ? 'square' : unsure.length + ' squares') + ' outlined in green ' + (unsure.length === 1 ? 'was' : 'were') + ' hard to read: check ' + (unsure.length === 1 ? 'it' : 'them') + ' first.' : '') + ' Compare the board with the page, tap any square to fix a digit, then tap Check & play to start the game with pencil marks.');
+  setHintIdle('Read ' + n + ' clues from your photo.' + (unsure.length ? ' The ' + (unsure.length === 1 ? 'square' : unsure.length + ' squares') + ' outlined in green ' + (unsure.length === 1 ? 'was' : 'were') + ' hard to read: check ' + (unsure.length === 1 ? 'it' : 'them') + ' first.' : '') + (fixed && fixed.length ? ' I first read ' + (fixed.length === 1 ? 'one of them' : fixed.length + ' of them') + ' another way, which gave no valid puzzle, so I used my second guess.' : '') + ' Compare the board with the page, tap any square to fix a digit, then tap Check & play to start the game with pencil marks.');
 }
 scanInput.onchange = async () => {
   const f = scanInput.files && scanInput.files[0];
   if (!f) return;
-  // The offline build reads the photo on the phone itself (scan-local.js) instead of asking Claude.
-  if (window.TPScan) {
+  if (scanHere()) {
     let r = null;
     try { r = await window.TPScan.read(f); } catch (e) { toast((e && e.userMsg) || 'Couldn\'t read that photo. Try again with the whole grid flat and in focus.'); return; }
-    if (r) applyScan(r.digits, r.unsure || []);
+    if (r) applyScan(r.digits, r.unsure, r.fixed);
     return;
   }
   const sample = await getSampler();
-  if (!sample) { toast('Scanning isn\'t available here. Open the game from claude.ai while signed in.'); return; }
+  if (!sample) { toast('Claude can\'t read photos here right now. Turn on "Read photos on this device" in Settings to scan without it.'); return; }
   busy('Reading your puzzle…');
   try {
     const lim = await sample.limits().catch(() => ({ images: true }));
@@ -2203,6 +2208,9 @@ function renderSettings() {
       item('No pencil marks', 'Hides the pencil keypad so you keep candidates in your head.', sw('nomarks')) +
       item('Change colors each game', 'Every new game gets a random color scheme and digit weight.', sw('shuffle')) +
       item('Describe each game', 'Show the level\'s style when a game starts.', sw('describe')) + '</div>' +
+    '<div class="sec">Scan</div><div class="card">' +
+      item('Scan a puzzle', 'Shows the Scan buttons, to read a printed puzzle from a photo or screenshot.' + (inClaude() ? '' : ' Works with no internet. The photo stays on this device.'), sw('scan')) +
+      (inClaude() && s.scan ? item('Read photos on this device', 'On: the game reads the photo itself, with no internet, and the photo stays on this device. Off: Claude reads it online, which can be better for handwriting.', sw('scanlocal')) : '') + '</div>' +
     '<div class="sec">Advanced</div><div class="card">' +
       segItem('Input', 'Hybrid: tap a cell or a digit first, whichever you like. Digit first: pick a digit, then tap cells. Cell first: pick a cell, then a digit.', 'input', [['hybrid', 'Hybrid'], ['digit', 'Digit first'], ['cell', 'Cell first']]) + '</div>' +
     '<div class="sec">Device</div><div class="card">' +
